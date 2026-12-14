@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import Settings
-from app.web import auth_routes
+from app.web import auth_routes, items_routes
 
 BASE_DIR = Path(__file__).parent
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -44,6 +44,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
     app.include_router(auth_routes.router)
+    app.include_router(items_routes.router)
     return app
 
 
