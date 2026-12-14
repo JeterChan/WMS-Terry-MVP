@@ -26,3 +26,8 @@ def test_logout_ends_the_session(logged_in_client):
     r = logged_in_client.post("/logout", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/login"
     assert logged_in_client.get("/", follow_redirects=False).status_code == 303
+
+
+def test_vendored_htmx_is_served_without_login(client):
+    r = client.get("/static/htmx.min.js")
+    assert r.status_code == 200 and "htmx" in r.text

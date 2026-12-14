@@ -2,13 +2,16 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Project status
+## Commands
 
-This repository (`WMS-Terry-MVP`, per README.md) is at its initial commit and contains no source code yet: no language, framework, build system, test runner, or linter has been chosen. Do not assume a stack; confirm it with the user before scaffolding.
+- Setup / tests: `uv sync`, `uv run pytest -v` (single test: `uv run pytest tests/test_web_auth.py::test_logout_ends_the_session`).
+- Migrate: `uv run alembic upgrade head` (URL from `DATABASE_URL`, default `sqlite:///./dev.db`).
+- Create an account: `uv run python -m app.auth create-user <username> <display_name>` (asks for the password).
+- Run: `uv run uvicorn app.main:app --reload`.
 
-Once code is added, update this file with:
-- Build, lint, and test commands (including how to run a single test).
-- The high-level architecture that spans multiple files.
+## Architecture
+
+Python 3.12 / FastAPI / Jinja2 + HTMX / SQLAlchemy 2 + Alembic. Layers, outermost first: `app/web/` (routes and templates, call services only) -> `app/services/` (business operations, first argument `repos: Repositories`) -> `app/repositories/` (the only code that runs queries) -> database. Movements are append-only (ADR 0001). Plan: `docs/plans/2026-12-14-lot-tracking-poc.md`.
 
 ## Agent skills
 
