@@ -44,3 +44,45 @@ def test_logout_revokes_a_copied_session_cookie(client, user_with_password):
     client.cookies.set("session", stolen)
     r = client.get("/", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/login"
+
+
+def test_cross_origin_post_is_forbidden(client, user_with_password):
+    r = client.post(
+        "/login",
+        data={"username": "alice", "password": "pw"},
+        headers={"Origin": "https://evil.example"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 403
+    assert client.get("/", follow_redirects=False).status_code == 303
+
+
+def test_same_origin_post_behaves_normally(client, user_with_password):
+    r = client.post(
+        "/login",
+        data={"username": "alice", "password": "pw"},
+        headers={"Origin": "http://testserver"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+
+
+def test_post_without_origin_falls_back_to_referer(client, user_with_password):
+    client.headers.pop("Origin", None)
+    data = {"username": "alice", "password": "pw"}
+    bad = client.post("/login", data=data, headers={"Referer": "https://evil.example/x"})
+    assert bad.status_code == 403
+    good = client.post(
+        "/login", data=data, headers={"Referer": "http://testserver/login"}, follow_redirects=False
+    )
+    assert good.status_code == 303
+
+
+def test_post_with_neither_origin_nor_referer_is_forbidden(client):
+    client.headers.pop("Origin", None)
+    assert client.post("/login", data={"username": "a", "password": "b"}).status_code == 403
+
+
+def test_get_needs_no_origin(client):
+    client.headers.pop("Origin", None)
+    assert client.get("/login").status_code == 200

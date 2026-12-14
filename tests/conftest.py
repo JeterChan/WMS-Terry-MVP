@@ -60,7 +60,8 @@ def app(session):
 def client(app):
     from fastapi.testclient import TestClient
 
-    return TestClient(app)
+    # Browsers send Origin on POSTs; same-origin by default.
+    return TestClient(app, headers={"Origin": "http://testserver"})
 
 
 @pytest.fixture

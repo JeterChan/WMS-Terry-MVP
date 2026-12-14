@@ -1,6 +1,8 @@
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -8,6 +10,22 @@ from app.config import Settings
 from app.web import auth_routes
 
 BASE_DIR = Path(__file__).parent
+UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _origin_of(url: str) -> str:
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+async def check_origin(request: Request, call_next):
+    """CSRF guard: state-changing requests must come from our own origin."""
+    if request.method in UNSAFE_METHODS:
+        claimed = request.headers.get("origin") or request.headers.get("referer")
+        own = f"{request.url.scheme}://{request.headers.get('host', '')}"
+        if not claimed or _origin_of(claimed) != own:
+            return PlainTextResponse("Forbidden", status_code=403)
+    return await call_next(request)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -16,6 +34,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if prod and (settings.secret_key == "dev" or len(settings.secret_key) < 32):
         raise RuntimeError("In prod, SECRET_KEY must be set to a random value of at least 32 characters")
     app = FastAPI(title="批號追蹤 PoC")
+    app.middleware("http")(check_origin)
     app.add_middleware(
         SessionMiddleware,
         secret_key=settings.secret_key,
