@@ -50,3 +50,55 @@ def current_user(request: Request, session: Session = Depends(get_session)) -> U
     if user is None:
         raise HTTPException(status_code=303, headers={"Location": "/login"})
     return user
+
+
+# --- command line: python -m app.auth create-user <username> <display_name> ---
+
+
+def main(argv=None, *, session=None, read_password=None) -> int:
+    import argparse
+    import getpass
+    import sys
+
+    # Imported here: the accounts service itself depends on this module.
+    from app.services import accounts
+    from app.services.errors import UsernameTaken
+
+    parser = argparse.ArgumentParser(prog="python -m app.auth")
+    sub = parser.add_subparsers(dest="command", required=True)
+    create = sub.add_parser("create-user", help="create an account (password asked interactively)")
+    create.add_argument("username")
+    create.add_argument("display_name")
+    args = parser.parse_args(argv)
+
+    read_password = read_password or getpass.getpass
+    password = read_password("密碼: ")
+    if password != read_password("再輸入一次密碼: "):
+        print("兩次輸入的密碼不一致", file=sys.stderr)
+        return 1
+    if not password:
+        print("密碼不可為空", file=sys.stderr)
+        return 1
+
+    own_session = session is None
+    if own_session:
+        from sqlalchemy.orm import Session
+
+        from app.config import Settings
+        from app.db import make_engine
+
+        session = Session(make_engine(Settings().database_url))
+    try:
+        accounts.create_user(Repositories(session), args.username, args.display_name, password)
+    except UsernameTaken:
+        print(f"帳號 {args.username} 已存在", file=sys.stderr)
+        return 1
+    finally:
+        if own_session:
+            session.close()
+    print(f"已建立帳號 {args.username}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -14,3 +14,30 @@ def test_same_password_gets_different_salt():
 
 def test_verify_rejects_malformed_hash():
     assert not verify_password("pw", "not-a-hash")
+
+
+def test_cli_create_user_makes_an_account_that_can_log_in(session, repos):
+    from app.auth import main
+    from app.services.accounts import authenticate
+
+    answers = iter(["s3cret", "s3cret"])
+    code = main(
+        ["create-user", "bob", "Bob Chen"],
+        session=session,
+        read_password=lambda prompt: next(answers),
+    )
+    assert code == 0
+    assert authenticate(repos, "bob", "s3cret") is not None
+
+
+def test_cli_rejects_mismatched_confirmation_and_creates_nothing(session, repos):
+    from app.auth import main
+
+    answers = iter(["one", "two"])
+    code = main(
+        ["create-user", "bob", "Bob"],
+        session=session,
+        read_password=lambda prompt: next(answers),
+    )
+    assert code != 0
+    assert repos.users.get_by_username("bob") is None
