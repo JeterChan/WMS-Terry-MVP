@@ -51,3 +51,40 @@ def test_unreadable_upload_shows_error_and_changes_nothing(logged_in_client):
 
 def test_upload_without_a_file_is_rejected(logged_in_client):
     assert logged_in_client.post("/items/import").status_code == 422
+
+
+def test_oversized_upload_is_refused_with_a_friendly_message(logged_in_client):
+    r = upload(logged_in_client, b"x" * (10 * 1024 * 1024 + 1))
+    assert r.status_code == 400
+    assert "10 MB" in r.text
+    assert "尚無品項" in logged_in_client.get("/items").text
+
+
+def test_declared_content_length_over_the_cap_is_refused_before_reading(logged_in_client):
+    # A small, valid report, but the request claims to be 50 MB: refused up front.
+    r = logged_in_client.post(
+        "/items/import",
+        files={"file": ("r.csv", FIXTURE.read_bytes())},
+        headers={"Content-Length": str(50 * 1024 * 1024)},
+    )
+    assert r.status_code == 400 and "10 MB" in r.text
+    assert "尚無品項" in logged_in_client.get("/items").text
+
+
+def test_body_larger_than_declared_is_cut_off_while_streaming(logged_in_client):
+    # Content-Length lies (small); the streamed body is far over the cap.
+    r = logged_in_client.post(
+        "/items/import",
+        files={"file": ("r.csv", b"x" * (11 * 1024 * 1024))},
+        headers={"Content-Length": "100"},
+    )
+    assert r.status_code == 400 and "10 MB" in r.text
+
+
+def test_large_report_under_the_cap_still_uploads(logged_in_client):
+    long_name = "名" * 20_000  # 100 rows x ~60 KB (UTF-8) ~ 6 MB
+    lines = ["品項編碼,品項名稱,規格"] + [f"A{i},{long_name},s" for i in range(100)]
+    data = "\n".join(lines).encode()
+    assert 5 * 1024 * 1024 < len(data) < 10 * 1024 * 1024
+    r = upload(logged_in_client, data)
+    assert r.status_code == 200 and "新增 100、更新 0" in r.text
