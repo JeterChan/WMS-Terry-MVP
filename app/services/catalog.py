@@ -1,8 +1,10 @@
 import csv
 import io
+import re
 import zipfile
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
+from itertools import islice
 
 from openpyxl import load_workbook
 
@@ -13,6 +15,8 @@ from app.services.errors import ReportFormatError
 TRACKED_WAREHOUSES = ("冠亞暫存倉", "天誠寄存倉", "林口長庚", "台北長庚", "基隆長庚")
 
 CODE_HEADER = "品項編碼"
+NAME_HEADER = "品項名稱"
+SPEC_HEADER = "規格"
 
 # Limits against hostile uploads; a real EC report has ~33 columns and a few thousand rows.
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -28,18 +32,21 @@ MAX_HEADER_SEARCH_ROWS = 100
 class EcRow:
     item_code: str
     name: str
-    spec: str
+    spec: str | None  # None: the report has no 規格 column, keep the stored spec
     qty_by_warehouse: dict[str, int]
 
 
+_QTY = re.compile(r"-?[0-9]{1,12}(\.0+)?")
+
+
 def _to_qty(cell: str) -> int:
+    """A whole number, thousands separators allowed, blank is 0; anything else is refused."""
     text = cell.replace(",", "").strip()
     if not text:
         return 0
-    try:
-        return int(float(text))
-    except ValueError:
-        raise ReportFormatError(f"數量欄位不是數字：{cell}") from None
+    if not _QTY.fullmatch(text):
+        raise ReportFormatError(f"數量欄位不是數字：{cell}")
+    return int(float(text))
 
 
 def _cell_text(value: object) -> str:
@@ -53,7 +60,7 @@ def _cell_text(value: object) -> str:
 def _checked_rows(rows: Iterable[Sequence[object]]) -> Iterator[list[str]]:
     """Yield text rows lazily, refusing sheets that are wider than any real report."""
     for row in rows:
-        cells = list(row)
+        cells = list(islice(row, MAX_COLUMNS + 1))  # never look past one cell over the cap
         while cells and cells[-1] in (None, ""):  # sparse sheets are padded with empties
             cells.pop()
         if len(cells) > MAX_COLUMNS:
@@ -73,6 +80,8 @@ def _rows_to_ec(rows: Iterable[list[str]]) -> list[EcRow]:
     if header is None:
         raise ReportFormatError(f"找不到含「{CODE_HEADER}」的表頭列")
     col = {name: i for i, name in enumerate(header)}
+    if NAME_HEADER not in col:
+        raise ReportFormatError(f"表頭缺少「{NAME_HEADER}」欄")
 
     def cell(row: list[str], name: str) -> str:
         i = col.get(name)
@@ -88,8 +97,8 @@ def _rows_to_ec(rows: Iterable[list[str]]) -> list[EcRow]:
         result.append(
             EcRow(
                 item_code=code,
-                name=cell(row, "品項名稱").strip(),
-                spec=cell(row, "規格").strip(),
+                name=cell(row, NAME_HEADER).strip(),
+                spec=cell(row, SPEC_HEADER).strip() if SPEC_HEADER in col else None,
                 qty_by_warehouse={w: _to_qty(cell(row, w)) for w in TRACKED_WAREHOUSES},
             )
         )
@@ -117,7 +126,10 @@ def _read_xlsx(data: bytes) -> list[EcRow]:
     except Exception:
         raise ReportFormatError("無法讀取 xlsx 檔案") from None
     try:
-        return _rows_to_ec(_checked_rows(workbook.active.iter_rows(values_only=True)))
+        sheet = workbook.active
+        sheet.reset_dimensions()  # do not trust the <dimension> tag, in either direction
+        rows = sheet.iter_rows(max_col=MAX_COLUMNS + 1, values_only=True)
+        return _rows_to_ec(_checked_rows(rows))
     except ReportFormatError:
         raise
     except Exception:  # malformed or hostile XML (defusedxml refuses entity tricks)

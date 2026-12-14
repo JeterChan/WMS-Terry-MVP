@@ -182,3 +182,31 @@ def test_too_many_columns_is_rejected():
         parse_ec_report(csv_data, "r.csv")
     with pytest.raises(ReportFormatError, match="200"):
         parse_ec_report(_xlsx([header, ["A1", "螺釘"]]), "r.xlsx")
+
+
+@pytest.mark.parametrize("cell", ["1.9", "1_000", "0x10", "1e3", "٣", "9" * 13])
+def test_quantities_that_are_not_plain_integers_are_rejected(cell):
+    data = f"品項編碼,品項名稱,規格,冠亞暫存倉\nA1,螺釘,6.0,{cell}\n".encode()
+    with pytest.raises(ReportFormatError, match="數量欄位不是數字"):
+        parse_ec_report(data, "r.csv")
+
+
+def test_negative_and_whole_valued_quantities_are_accepted():
+    data = '品項編碼,品項名稱,規格,冠亞暫存倉,林口長庚\nA1,螺釘,6.0,-3,"2,000.0"\n'.encode()
+    [r] = parse_ec_report(data, "r.csv")
+    assert r.qty_by_warehouse["冠亞暫存倉"] == -3 and r.qty_by_warehouse["林口長庚"] == 2000
+
+
+def test_report_without_a_name_column_is_rejected():
+    with pytest.raises(ReportFormatError, match="品項名稱"):
+        parse_ec_report("品項編碼,規格\nA1,6.0\n".encode(), "r.csv")
+
+
+def test_report_without_a_spec_column_keeps_the_existing_spec(repos):
+    import_items(repos, [EcRow("A1", "螺釘", "6.0", {})])
+    rows = parse_ec_report("品項編碼,品項名稱\nA1,螺釘 改\nA2,骨板\n".encode(), "r.csv")
+    assert import_items(repos, rows) == (1, 1)
+    [a1] = search_items(repos, "A1")
+    assert (a1.name, a1.spec) == ("螺釘 改", "6.0")
+    [a2] = search_items(repos, "A2")
+    assert a2.spec == ""

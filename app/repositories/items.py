@@ -26,14 +26,15 @@ class ItemRepo:
             )
         return list(self.session.scalars(stmt))
 
-    def upsert(self, code: str, name: str, spec: str) -> bool:
-        """Create or update the item; True when it was created."""
+    def upsert(self, code: str, name: str, spec: str | None) -> bool:
+        """Create or update the item; True when it was created. spec=None keeps a stored spec."""
         item = self.get(code)
         if item is None:
-            self.session.add(Item(code=code, name=name, spec=spec, registered=True))
+            self.session.add(Item(code=code, name=name, spec=spec or "", registered=True))
             self.session.flush()
             return True
         item.name = name
-        item.spec = spec
+        if spec is not None:
+            item.spec = spec
         self.session.flush()
         return False

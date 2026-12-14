@@ -643,10 +643,6 @@ def test_20000_row_report_imports_in_reasonable_time(repos):
     assert time.monotonic() - start < 60
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='read_only openpyxl trusts <dimension>; an exporter that writes ref="A1" is silently truncated to 0 rows',
-)
 def test_xlsx_with_a_wrong_dimension_tag_is_still_read_completely():
     import re
 
