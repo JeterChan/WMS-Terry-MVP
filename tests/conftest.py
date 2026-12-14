@@ -73,3 +73,28 @@ def logged_in_client(client, user_with_password):
     )
     assert r.status_code == 303
     return client
+
+
+GTIN = "04719886972191"
+
+
+@pytest.fixture
+def bound_item(repos, user):
+    """Master item A1 whose GTIN 04719886972191 is already bound."""
+    from app.services.catalog import EcRow, bind_gtin, import_items
+
+    import_items(repos, [EcRow("A1", "脊椎螺釘", "6.0x50", {})])
+    bind_gtin(repos, GTIN, "A1", user)
+    return "A1"
+
+
+@pytest.fixture
+def scan(repos):
+    """scan(lot, exp="YYMMDD"|None, gtin=GTIN) -> ScanResult, as the scanner gun would give it."""
+    from app.services.catalog import resolve_scan
+
+    def _scan(lot, exp=None, gtin=GTIN):
+        label = f"(01){gtin}(10){lot}" + (f"(17){exp}" if exp else "")
+        return resolve_scan(repos, label)
+
+    return _scan

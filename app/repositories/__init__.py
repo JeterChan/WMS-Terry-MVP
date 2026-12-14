@@ -1,7 +1,9 @@
 from sqlalchemy.orm import Session
 
+from app.repositories.documents import DocumentRepo
 from app.repositories.gtins import GtinRepo
 from app.repositories.items import ItemRepo
+from app.repositories.movements import ANY_TRAY, AnyTray, LotBalance, MovementRepo
 from app.repositories.users import UserRepo
 from app.repositories.warehouses import WarehouseRepo
 
@@ -19,6 +21,11 @@ class Repositories:
         self.items = ItemRepo(session)
         self.gtins = GtinRepo(session)
         self.warehouses = WarehouseRepo(session)
+        self.documents = DocumentRepo(session)
+        self.movements = MovementRepo(session)
 
     def commit(self) -> None:
         self.session.commit()
+
+
+__all__ = ["ANY_TRAY", "AnyTray", "LotBalance", "Repositories"]
