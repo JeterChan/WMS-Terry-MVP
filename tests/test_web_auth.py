@@ -1,0 +1,28 @@
+NAV = ["首頁", "入庫", "期初", "換貨", "借出", "退回", "品項", "對帳", "批號查詢", "匯出", "登出"]
+
+
+def test_anonymous_is_redirected_to_login(client):
+    r = client.get("/", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+
+
+def test_wrong_password_stays_on_login_and_does_not_log_in(client, user_with_password):
+    r = client.post("/login", data={"username": "alice", "password": "nope"})
+    assert r.status_code == 200
+    assert 'name="password"' in r.text
+    assert client.get("/", follow_redirects=False).status_code == 303
+
+
+def test_correct_login_reaches_home_with_nav(client, user_with_password):
+    r = client.post(
+        "/login", data={"username": "alice", "password": "pw"}, follow_redirects=True
+    )
+    assert r.status_code == 200 and r.url.path == "/"
+    for label in NAV:
+        assert label in r.text
+
+
+def test_logout_ends_the_session(logged_in_client):
+    r = logged_in_client.post("/logout", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+    assert logged_in_client.get("/", follow_redirects=False).status_code == 303

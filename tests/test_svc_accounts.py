@@ -22,3 +22,20 @@ def test_password_is_stored_hashed(repos, user_with_password):
 def test_duplicate_username_rejected(repos, user_with_password):
     with pytest.raises(UsernameTaken):
         create_user(repos, "alice", "Another Alice", "pw2")
+
+
+def test_unknown_username_still_pays_the_password_hashing_cost(repos, monkeypatch):
+    # Unknown users must take as long as wrong passwords (no user enumeration
+    # through response timing), so a hash verification still happens.
+    from app.services import accounts
+
+    calls = []
+    real = accounts.verify_password
+
+    def counting(password, hashed):
+        calls.append(password)
+        return real(password, hashed)
+
+    monkeypatch.setattr(accounts, "verify_password", counting)
+    assert authenticate(repos, "ghost", "whatever") is None
+    assert calls == ["whatever"]

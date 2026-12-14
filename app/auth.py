@@ -2,6 +2,13 @@ import hashlib
 import hmac
 import secrets
 
+from fastapi import Depends, HTTPException, Request
+from sqlalchemy.orm import Session
+
+from app.db import get_session
+from app.models import User
+from app.repositories import Repositories
+
 _N, _R, _P = 2**14, 8, 1
 _DKLEN = 32
 
@@ -29,3 +36,17 @@ def verify_password(password: str, hashed: str) -> bool:
     except ValueError:
         return False
     return hmac.compare_digest(actual, expected)
+
+
+# --- request-time authentication -------------------------------------------
+
+SESSION_KEY = "user_id"
+
+
+def current_user(request: Request, session: Session = Depends(get_session)) -> User:
+    """Dependency for every page: anonymous requests go to the login page."""
+    user_id = request.session.get(SESSION_KEY)
+    user = Repositories(session).users.get(user_id) if user_id is not None else None
+    if user is None:
+        raise HTTPException(status_code=303, headers={"Location": "/login"})
+    return user

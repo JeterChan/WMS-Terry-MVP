@@ -39,3 +39,36 @@ def user(session):
 @pytest.fixture
 def user_with_password(repos):
     return create_account(repos, "alice", "Alice", "pw")
+
+
+@pytest.fixture
+def app(session):
+    from app.config import Settings
+    from app.db import get_session
+    from app.main import create_app
+
+    application = create_app(Settings(secret_key="test-secret", database_url="sqlite://"))
+
+    def use_test_session():
+        yield session
+
+    application.dependency_overrides[get_session] = use_test_session
+    return application
+
+
+@pytest.fixture
+def client(app):
+    from fastapi.testclient import TestClient
+
+    return TestClient(app)
+
+
+@pytest.fixture
+def logged_in_client(client, user_with_password):
+    r = client.post(
+        "/login",
+        data={"username": "alice", "password": "pw"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    return client
