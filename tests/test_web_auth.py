@@ -31,3 +31,16 @@ def test_logout_ends_the_session(logged_in_client):
 def test_vendored_htmx_is_served_without_login(client):
     r = client.get("/static/htmx.min.js")
     assert r.status_code == 200 and "htmx" in r.text
+
+
+def test_logout_revokes_a_copied_session_cookie(client, user_with_password):
+    client.post("/login", data={"username": "alice", "password": "pw"}, follow_redirects=False)
+    stolen = client.cookies.get("session")
+    assert client.get("/", follow_redirects=False).status_code == 200
+
+    client.post("/logout", follow_redirects=False)
+
+    client.cookies.clear()
+    client.cookies.set("session", stolen)
+    r = client.get("/", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"

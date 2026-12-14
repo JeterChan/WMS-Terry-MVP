@@ -16,6 +16,12 @@ def create_user(repos: Repositories, username: str, display_name: str, password:
     return user
 
 
+def revoke_sessions(repos: Repositories, user_id: int) -> None:
+    """Invalidate every session cookie issued to this user (used by logout)."""
+    repos.users.bump_session_version(user_id)
+    repos.commit()
+
+
 def authenticate(repos: Repositories, username: str, password: str) -> User | None:
     user = repos.users.get_by_username(username)
     if user is None:

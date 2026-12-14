@@ -25,6 +25,8 @@ class User(Base):
     username: Mapped[str] = mapped_column(String, unique=True)
     display_name: Mapped[str] = mapped_column(String, default="")
     password_hash: Mapped[str] = mapped_column(String, default="")
+    # Bumped on logout; sessions carrying an older value are rejected.
+    session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class Item(Base):
