@@ -2,6 +2,10 @@ import csv
 import io
 from dataclasses import dataclass
 
+from openpyxl import load_workbook
+
+from app.services.errors import ReportFormatError
+
 TRACKED_WAREHOUSES = ("冠亞暫存倉", "天誠寄存倉", "林口長庚", "台北長庚", "基隆長庚")
 
 CODE_HEADER = "品項編碼"
@@ -17,11 +21,26 @@ class EcRow:
 
 def _to_qty(cell: str) -> int:
     text = cell.replace(",", "").strip()
-    return int(text) if text else 0
+    if not text:
+        return 0
+    try:
+        return int(float(text))
+    except ValueError:
+        raise ReportFormatError(f"數量欄位不是數字：{cell}") from None
+
+
+def _cell_text(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
 
 
 def _rows_to_ec(table: list[list[str]]) -> list[EcRow]:
-    header_at = next(i for i, row in enumerate(table) if CODE_HEADER in row)
+    header_at = next((i for i, row in enumerate(table) if CODE_HEADER in row), None)
+    if header_at is None:
+        raise ReportFormatError(f"找不到含「{CODE_HEADER}」的表頭列")
     header = table[header_at]
     col = {name: i for i, name in enumerate(header)}
 
@@ -45,6 +64,29 @@ def _rows_to_ec(table: list[list[str]]) -> list[EcRow]:
     return result
 
 
+def _read_xlsx(data: bytes) -> list[list[str]]:
+    try:
+        workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except Exception:
+        raise ReportFormatError("無法讀取 xlsx 檔案") from None
+    try:
+        sheet = workbook.active
+        return [[_cell_text(v) for v in row] for row in sheet.iter_rows(values_only=True)]
+    finally:
+        workbook.close()
+
+
 def parse_ec_report(data: bytes, filename: str) -> list[EcRow]:
-    text = data.decode("utf-8-sig")
+    name = filename.lower()
+    if name.endswith(".xlsx"):
+        return _rows_to_ec(_read_xlsx(data))
+    if not name.endswith(".csv"):
+        raise ReportFormatError("只支援 xlsx 或 CSV 檔案")
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        try:
+            text = data.decode("cp950")
+        except UnicodeDecodeError:
+            raise ReportFormatError("CSV 編碼無法辨識（需為 UTF-8 或 cp950）") from None
     return _rows_to_ec(list(csv.reader(io.StringIO(text))))
