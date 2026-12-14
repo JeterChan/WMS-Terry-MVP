@@ -1,5 +1,6 @@
 from sqlalchemy.orm import Session
 
+from app.repositories.gtins import GtinRepo
 from app.repositories.items import ItemRepo
 from app.repositories.users import UserRepo
 from app.repositories.warehouses import WarehouseRepo
@@ -16,6 +17,7 @@ class Repositories:
         self.session = session
         self.users = UserRepo(session)
         self.items = ItemRepo(session)
+        self.gtins = GtinRepo(session)
         self.warehouses = WarehouseRepo(session)
 
     def commit(self) -> None:

@@ -38,3 +38,13 @@ class ItemRepo:
             item.spec = spec
         self.session.flush()
         return False
+
+    def get_or_create_unregistered(self, gtin: str) -> Item:
+        """The 未建檔品項 placeholder for a GTIN that is not in the master (UNREG-<GTIN>)."""
+        code = f"UNREG-{gtin}"
+        item = self.get(code)
+        if item is None:
+            item = Item(code=code, name="未建檔品項", spec="", registered=False)
+            self.session.add(item)
+            self.session.flush()
+        return item
