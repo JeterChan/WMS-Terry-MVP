@@ -4,6 +4,8 @@ from dataclasses import dataclass
 
 from openpyxl import load_workbook
 
+from app.models import Item
+from app.repositories import Repositories
 from app.services.errors import ReportFormatError
 
 TRACKED_WAREHOUSES = ("冠亞暫存倉", "天誠寄存倉", "林口長庚", "台北長庚", "基隆長庚")
@@ -90,3 +92,19 @@ def parse_ec_report(data: bytes, filename: str) -> list[EcRow]:
         except UnicodeDecodeError:
             raise ReportFormatError("CSV 編碼無法辨識（需為 UTF-8 或 cp950）") from None
     return _rows_to_ec(list(csv.reader(io.StringIO(text))))
+
+
+def import_items(repos: Repositories, rows: list[EcRow]) -> tuple[int, int]:
+    """Create or update items keyed by 品項編碼; returns (created, updated)."""
+    created = updated = 0
+    for row in rows:
+        if repos.items.upsert(row.item_code, row.name, row.spec):
+            created += 1
+        else:
+            updated += 1
+    repos.commit()
+    return created, updated
+
+
+def search_items(repos: Repositories, q: str, limit: int = 20) -> list[Item]:
+    return repos.items.search(q.strip(), limit=limit)

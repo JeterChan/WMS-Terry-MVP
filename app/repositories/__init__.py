@@ -1,5 +1,6 @@
 from sqlalchemy.orm import Session
 
+from app.repositories.items import ItemRepo
 from app.repositories.users import UserRepo
 from app.repositories.warehouses import WarehouseRepo
 
@@ -14,6 +15,7 @@ class Repositories:
     def __init__(self, session: Session):
         self.session = session
         self.users = UserRepo(session)
+        self.items = ItemRepo(session)
         self.warehouses = WarehouseRepo(session)
 
     def commit(self) -> None:
