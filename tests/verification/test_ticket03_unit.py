@@ -1039,3 +1039,200 @@ def test_item_repo_exposes_no_delete():
     from app.repositories.items import ItemRepo
 
     assert not [n for n in dir(ItemRepo) if n.startswith(("delete", "remove"))]
+
+
+# =========================================================== re-verification after 5f10ae2: strict quantities, headers, width
+
+
+@pytest.mark.parametrize(
+    "cell",
+    [
+        "1.9",
+        "1.5",
+        "0.1",
+        "1_000",
+        "1e3",
+        "1E3",
+        "0x10",
+        "inf",
+        "-inf",
+        "nan",
+        "1 2",
+        "١٢٣",
+        "1,2.5",
+        "9" * 13,
+        "--1",
+        "+5",
+    ],
+)
+def test_quantities_must_be_whole_numbers_csv(cell):
+    with pytest.raises(ReportFormatError, match="數量欄位不是數字"):
+        parse_ec_report(ec_csv([ec_row("A1", "n", 林口長庚=cell)]), "r.csv")
+
+
+@pytest.mark.parametrize("cell", [1.9, 0.5, "1_000", "1e3"])
+def test_quantities_must_be_whole_numbers_xlsx(cell):
+    data = xlsx_bytes([EC_HEADER, ec_row("A1", "n", 台北長庚=cell)])
+    with pytest.raises(ReportFormatError):
+        parse_ec_report(data, "r.xlsx")
+
+
+@pytest.mark.parametrize(
+    "cell, expected",
+    [
+        ("1.0", 1),
+        ("1,234.00", 1234),
+        ("-5", -5),
+        ("007", 7),
+        ("999,999,999,999", 999_999_999_999),
+    ],
+)
+def test_whole_number_spellings_still_accepted(cell, expected):
+    [r] = parse_ec_report(ec_csv([ec_row("A1", "n", 基隆長庚=cell)]), "r.csv")
+    assert r.qty_by_warehouse["基隆長庚"] == expected
+
+
+def test_xlsx_whole_valued_floats_are_accepted():
+    [r] = parse_ec_report(
+        xlsx_bytes([EC_HEADER, ec_row("A1", "n", 台北長庚=1000.0, 林口長庚=1e3)]),
+        "r.xlsx",
+    )
+    assert r.qty_by_warehouse["台北長庚"] == r.qty_by_warehouse["林口長庚"] == 1000
+
+
+def test_garbage_in_an_untracked_column_is_still_ignored_after_strict_quantities():
+    [r] = parse_ec_report(
+        ec_csv(
+            [
+                ec_row(
+                    "A1", "n", 合計="1.9", 冠亞倉="1e3", 不合格品倉="0x10", seq="1_000"
+                )
+            ]
+        ),
+        "r.csv",
+    )
+    assert r.item_code == "A1"
+
+
+def test_header_without_name_column_is_rejected_for_csv_and_xlsx():
+    with pytest.raises(ReportFormatError, match="品項名稱"):
+        parse_ec_report("品項編碼,規格,林口長庚\nA1,6.0,5\n".encode(), "r.csv")
+    with pytest.raises(ReportFormatError, match="品項名稱"):
+        parse_ec_report(
+            xlsx_bytes([["報表"], ["品項編碼", "規格"], ["A1", "6.0"]]), "r.xlsx"
+        )
+
+
+def test_http_header_without_name_column_is_400_and_leaves_existing_names_alone(
+    logged_in_client,
+):
+    upload(logged_in_client, REAL_FIXTURE.read_bytes())
+    r = upload(logged_in_client, "品項編碼,規格\nA1001,9.9\nZ9,x\n".encode())
+    assert r.status_code == 400 and "品項名稱" in r.text and "<nav>" in r.text
+    page = logged_in_client.get("/items").text
+    assert "脊椎椎弓根螺釘" in page and "6.0x50mm" in page and "Z9" not in page
+
+
+def test_missing_spec_column_keeps_existing_spec_and_still_updates_name(repos):
+    import_items(
+        repos,
+        parse_ec_report(
+            ec_csv(
+                [ec_row("A1", "舊名", "6.0x50", 1), ec_row("A2", "二號", "L 12", 2)]
+            ),
+            "r.csv",
+        ),
+    )
+    rows = parse_ec_report(
+        "品項編碼,品項名稱,林口長庚\nA1,新名,5\nA3,全新品,2\n".encode(), "r.csv"
+    )
+    assert import_items(repos, rows) == (1, 1)
+    [a1] = search_items(repos, "A1")
+    assert (a1.name, a1.spec) == ("新名", "6.0x50")
+    [a2] = search_items(repos, "A2")
+    assert (a2.name, a2.spec) == ("二號", "L 12")  # not in the file: untouched
+    [a3] = search_items(repos, "A3")
+    assert (a3.name, a3.spec) == (
+        "全新品",
+        "",
+    )  # new item without a spec column gets ''
+
+
+def test_missing_spec_column_in_xlsx_keeps_spec_too(repos):
+    import_items(repos, [EcRow("A1", "舊名", "6.0x50", {})])
+    rows = parse_ec_report(
+        xlsx_bytes([["EC"], ["品項編碼", "品項名稱"], ["A1", "新名"]]), "r.xlsx"
+    )
+    assert import_items(repos, rows) == (0, 1)
+    assert (search_items(repos, "A1")[0].name, search_items(repos, "A1")[0].spec) == (
+        "新名",
+        "6.0x50",
+    )
+
+
+def test_present_but_blank_spec_column_still_blanks_the_spec(repos):
+    import_items(repos, [EcRow("A1", "n", "6.0x50", {})])
+    import_items(
+        repos, parse_ec_report("品項編碼,品項名稱,規格\nA1,n,\n".encode(), "r.csv")
+    )
+    assert search_items(repos, "A1")[0].spec == ""
+
+
+def test_http_missing_spec_column_keeps_specs(logged_in_client):
+    upload(logged_in_client, REAL_FIXTURE.read_bytes())
+    r = upload(logged_in_client, "品項編碼,品項名稱\nA1001,改名螺釘\n".encode())
+    assert r.status_code == 200 and "新增 0、更新 1" in r.text
+    page = logged_in_client.get("/items").text
+    assert "改名螺釘" in page and "6.0x50mm" in page
+
+
+def _with_dimension(xlsx: bytes, ref: str | None) -> bytes:
+    import re
+
+    def edit(body):
+        body = re.sub(rb'<dimension ref="[^"]*"\s*/>', b"", body)
+        return (
+            body
+            if ref is None
+            else body.replace(
+                b"<sheetViews>", f'<dimension ref="{ref}"/><sheetViews>'.encode(), 1
+            )
+        )
+
+    return _rewrite_zip(xlsx, edit)
+
+
+@pytest.mark.parametrize(
+    "ref", ["A1", "A1:A1", "A1:B2", None, "A1:XFD1048576", "A1:ZZ99999"]
+)
+def test_xlsx_is_read_completely_whatever_the_dimension_tag_says(ref):
+    good = xlsx_bytes(
+        [
+            ["EC 報表"],
+            EC_HEADER,
+            ec_row("A1", "n", "s", 1, 林口長庚="1,200"),
+            ec_row("A2", "n2", "s2", 2),
+            ec_row("A3", "n3", "", 3),
+        ]
+    )
+    start = time.monotonic()
+    rows = parse_ec_report(_with_dimension(good, ref), "r.xlsx")
+    assert [r.item_code for r in rows] == ["A1", "A2", "A3"] and rows[
+        0
+    ].qty_by_warehouse["林口長庚"] == 1200
+    assert time.monotonic() - start < 10
+
+
+def test_xlsx_wider_than_the_cap_is_still_refused_when_dimension_lies_small():
+    header = ["品項編碼", "品項名稱"] + [f"c{i}" for i in range(MAX_COLUMNS)]
+    wide = _with_dimension(xlsx_bytes([header, ["A1", "n"]]), "A1:B2")
+    with pytest.raises(ReportFormatError, match="200"):
+        parse_ec_report(wide, "r.xlsx")
+
+
+def test_xlsx_with_exactly_200_columns_and_a_lying_dimension_is_read():
+    header = ["品項編碼", "品項名稱"] + [f"c{i}" for i in range(MAX_COLUMNS - 2)]
+    rows = parse_ec_report(
+        _with_dimension(xlsx_bytes([header, ["A1", "n"]]), "A1"), "r.xlsx"
+    )
+    assert rows[0].item_code == "A1"

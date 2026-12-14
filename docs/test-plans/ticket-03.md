@@ -18,10 +18,14 @@ Fixtures use the real EC header (33 columns, last column 序號, from `tests/fix
 | AC2 | Other columns incl. 序號 ignored | garbage text in 序號/合計/冠亞倉/不合格品倉 | U | no error, values untouched | V |
 | AC2 | 序號 never used as the code; rows with blank code skipped | blank-code row with 序號 set | U | skipped | V |
 | AC2 | Missing tracked columns | header lacks warehouses | U | zeros | V |
+| AC2 | Header must contain 品項名稱 (re-verification) | csv/xlsx/HTTP/browser without it | U + E | 「表頭缺少「品項名稱」欄」, 400, nothing changed | V; E2E |
+| AC4 | Missing 規格 column keeps stored specs (re-verification) | csv/xlsx/HTTP/browser: name updates, existing spec kept, new item gets ''; present-but-blank 規格 column still blanks | U + E | as stated | V; E2E |
+| AC1 | xlsx read completely whatever `<dimension>` says (re-verification) | ref = A1, A1:A1, A1:B2, absent, A1:XFD1048576, A1:ZZ99999; width cap 200 still enforced when tag lies small; exactly 200 cols with lying tag read | U | all rows, < 10 s | V |
 | AC3 | Thousands separators read | "1,234", "12,345,678", "1,234.0", xlsx numbers/floats/strings, cp950 + commas on all 5 columns | U | ints | Existing; V |
 | AC3 | Blank = 0 | "", "   ", None | U | 0 | Existing; V |
 | AC3 | Non-numeric tracked quantity | 「很多」「12 pcs」 | U + E | friendly 「數量欄位不是數字」 (400), nothing imported | Existing; V; E2E |
-| AC3 | Infinite-looking quantity ("inf", "1e999") | parse, HTTP, browser | U + E | friendly error 400 (not unhandled `OverflowError`/500) | V; E2E |
+| AC3 | Infinite-looking quantity ("inf", "1e999") | parse, HTTP, browser | U + E | friendly error 400 (not unhandled `OverflowError`/500); fixed in 5f10ae2 | V; E2E |
+| AC3 | Quantities are whole numbers only (re-verification) | refused: "1.9", "1.5", "1_000", "1e3", "0x10", "inf", "nan", "+5", full-width/Arabic digits, >12 digits, xlsx floats 1.9/0.5; accepted: "1.0", "1,234.00", "-5", "007", xlsx 1000.0/1e3; garbage in untracked columns still ignored | U + E | `ReportFormatError` 「數量欄位不是數字」 / 400 | V; E2E |
 | AC4 | 「新增 N、更新 M」 after upload | real CSV, cp950 CSV, xlsx via HTTP | U + E | 「匯入完成：新增 2、更新 0」 etc. | Existing; V; E2E journey |
 | AC4 | Re-upload updates name and spec | service + HTTP + browser: changed name/spec, blanked spec, items absent from 2nd file untouched, identical re-import = all updates | U + E | counts and displayed values | Existing; V; E2E journey |
 | AC4 | CSV and xlsx of the same report give same master | parse equality, import counts | U | (2,0) then (0,2) | V |
@@ -65,11 +69,11 @@ Fixtures use the real EC header (33 columns, last column 序號, from `tests/fix
 
 ## 4. Known observations (not asserted as failures)
 
-- `xlsx` with a wrong `<dimension ref="A1">`: read-only openpyxl trusts the tag and returns 0 rows silently (strict xfail in V, `test_xlsx_with_a_wrong_dimension_tag_is_still_read_completely`). Spec-adjacent robustness risk.
 - Only the workbook's active sheet is read.
-- Missing 品項名稱/規格 columns import as blank names/specs (a re-upload of such a file blanks existing values).
-- Fractional quantities truncate (`1.9` → 1); `_`-grouped numbers ("1_000") are accepted; a NUL character in a code is accepted (SQLite fine; PostgreSQL text rejects NUL, untestable here).
+- A NUL character in a code is accepted (SQLite fine; PostgreSQL text rejects NUL, untestable here).
 - Items page lists at most 200 rows with no truncation notice.
+- Quantities above 12 digits are refused; xlsx cannot store `inf` (openpyxl writes it empty), so that case is tested only via CSV.
+- Resolved after commit 5f10ae2: `inf`/`1e999` 500, wrong `<dimension>` truncation, missing 品項名稱 silently blanking names, fractional/underscore quantities accepted.
 
 ## 5. Notes
 

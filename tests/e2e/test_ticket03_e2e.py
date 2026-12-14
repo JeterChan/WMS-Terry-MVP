@@ -406,6 +406,39 @@ def test_infinite_quantity_cell_gets_a_friendly_error_not_a_server_error(
     expect(page.locator(".error")).to_contain_text("數量")
 
 
+def test_whole_number_quantities_only_and_header_requirements_in_the_browser(
+    page: Page, live_server, tag
+):
+    login(page, live_server)
+    open_items_from_nav(page, live_server)
+    upload(page, csv_file([ec_row(f"{tag}-1", f"原名{tag}", "原規格", 1)]))
+    expect(page.locator(".success")).to_have_text("匯入完成：新增 1、更新 0")
+
+    for cell in ("1.9", "1_000", "1e3", "0x10"):
+        upload(
+            page,
+            csv_file(
+                [ec_row(f"{tag}-1", "不該寫入", "x", 1, 林口長庚=cell)], "frac.csv"
+            ),
+        )
+        expect(page.locator(".error")).to_contain_text("數量欄位不是數字")
+
+    no_name = "品項編碼,規格\n{0}-1,新規格\n".format(tag).encode()
+    upload(page, {"name": "noname.csv", "mimeType": "text/csv", "buffer": no_name})
+    expect(page.locator(".error")).to_have_text("表頭缺少「品項名稱」欄")
+
+    # no 規格 column: name updates, stored spec is kept, new item gets an empty spec
+    no_spec = "品項編碼,品項名稱\n{0}-1,改名{0}\n{0}-2,全新{0}\n".format(tag).encode()
+    upload(page, {"name": "nospec.csv", "mimeType": "text/csv", "buffer": no_spec})
+    expect(page.locator(".success")).to_have_text("匯入完成：新增 1、更新 1")
+    search(page, tag)
+    assert table_codes(page) == [f"{tag}-1", f"{tag}-2"]
+    row1 = page.locator("table tbody tr", has_text=f"{tag}-1")
+    expect(row1).to_contain_text(f"改名{tag}")
+    expect(row1).to_contain_text("原規格")
+    expect(page.get_by_text("不該寫入")).to_have_count(0)
+
+
 def test_oversized_upload_is_refused_with_friendly_message(
     page: Page, live_server, tag
 ):
