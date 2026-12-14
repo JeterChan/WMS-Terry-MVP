@@ -1,0 +1,2 @@
+class UsernameTaken(ValueError):
+    pass

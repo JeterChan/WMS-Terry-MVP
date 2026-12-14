@@ -1,0 +1,19 @@
+from app.auth import hash_password, verify_password
+from app.models import User
+from app.repositories import Repositories
+from app.services.errors import UsernameTaken
+
+
+def create_user(repos: Repositories, username: str, display_name: str, password: str) -> User:
+    if repos.users.get_by_username(username) is not None:
+        raise UsernameTaken(username)
+    user = repos.users.add(username, display_name, hash_password(password))
+    repos.commit()
+    return user
+
+
+def authenticate(repos: Repositories, username: str, password: str) -> User | None:
+    user = repos.users.get_by_username(username)
+    if user is None or not verify_password(password, user.password_hash):
+        return None
+    return user
