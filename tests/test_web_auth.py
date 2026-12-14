@@ -86,3 +86,20 @@ def test_post_with_neither_origin_nor_referer_is_forbidden(client):
 def test_get_needs_no_origin(client):
     client.headers.pop("Origin", None)
     assert client.get("/login").status_code == 200
+
+
+def test_stale_cookie_logout_does_not_end_the_current_session(client, user_with_password):
+    creds = {"username": "alice", "password": "pw"}
+    client.post("/login", data=creds, follow_redirects=False)
+    cookie_a = client.cookies.get("session")
+    client.post("/logout", follow_redirects=False)
+    client.post("/login", data=creds, follow_redirects=False)
+    cookie_b = client.cookies.get("session")
+
+    client.cookies.clear()
+    client.cookies.set("session", cookie_a)
+    client.post("/logout", follow_redirects=False)
+
+    client.cookies.clear()
+    client.cookies.set("session", cookie_b)
+    assert client.get("/", follow_redirects=False).status_code == 200

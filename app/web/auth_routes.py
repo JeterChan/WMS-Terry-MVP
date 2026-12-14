@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
-from app.auth import SESSION_KEY, SESSION_VERSION_KEY, current_user
+from app.auth import SESSION_KEY, SESSION_VERSION_KEY, current_user, session_user
 from app.db import get_session
 from app.models import User
 from app.repositories import Repositories
@@ -38,9 +38,10 @@ def login(
 
 @router.post("/logout")
 def logout(request: Request, session: Session = Depends(get_session)):
-    user_id = request.session.get(SESSION_KEY)
-    if user_id is not None:
-        accounts.revoke_sessions(Repositories(session), user_id)
+    repos = Repositories(session)
+    user = session_user(request, repos)
+    if user is not None:  # a stale cookie must not end the user's current session
+        accounts.revoke_sessions(repos, user.id)
     request.session.clear()
     return RedirectResponse("/login", status_code=303)
 

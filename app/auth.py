@@ -44,11 +44,19 @@ SESSION_KEY = "user_id"
 SESSION_VERSION_KEY = "session_version"
 
 
+def session_user(request: Request, repos: Repositories) -> User | None:
+    """The user this request's session cookie is currently valid for, if any."""
+    user_id = request.session.get(SESSION_KEY)
+    user = repos.users.get(user_id) if user_id is not None else None
+    if user is None or request.session.get(SESSION_VERSION_KEY) != user.session_version:
+        return None
+    return user
+
+
 def current_user(request: Request, session: Session = Depends(get_session)) -> User:
     """Dependency for every page: anonymous requests go to the login page."""
-    user_id = request.session.get(SESSION_KEY)
-    user = Repositories(session).users.get(user_id) if user_id is not None else None
-    if user is None or request.session.get(SESSION_VERSION_KEY) != user.session_version:
+    user = session_user(request, Repositories(session))
+    if user is None:
         raise HTTPException(status_code=303, headers={"Location": "/login"})
     return user
 
