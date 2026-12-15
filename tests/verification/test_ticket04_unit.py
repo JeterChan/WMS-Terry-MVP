@@ -2426,3 +2426,131 @@ def test_racing_first_sightings_leave_one_placeholder_and_both_lines(
         assert [
             documents.get_document(repos, i, "inbound").lines[0].reason for i in ids
         ] == ["新品", "新品"]
+
+
+# =============================================================== re-verification after 4ae2521 (reader choice)
+
+
+@pytest.mark.parametrize("prefix", ["", "]C1", "]d2", "]Q3", "]e0", "]C1 ", "]C1\n"])
+@pytest.mark.parametrize("lead", ["", " ", "\n", "\t \r\n", "\x1d"])
+def test_bracket_reader_is_chosen_after_any_prefix_and_leading_whitespace(prefix, lead):
+    data = parse_gs1(f"{lead}{prefix}{lead}(01){GTIN}(10)L1(17)271231")
+    assert (data.gtin, data.lot, data.exp_date) == (GTIN, "L1", date(2027, 12, 31))
+
+
+@pytest.mark.parametrize("prefix", ["", "]C1", "]d2", "]Q3"])
+@pytest.mark.parametrize("lead", ["", " ", "\n", "\x1d"])
+def test_raw_reader_is_chosen_after_any_prefix_and_leading_whitespace(prefix, lead):
+    data = parse_gs1(f"{lead}{prefix}{lead}01{GTIN}10A(B)C\x1d17271231\r\n")
+    assert (data.lot, data.exp_date) == ("A(B)C", date(2027, 12, 31))
+
+
+@pytest.mark.parametrize(
+    "lot",
+    [
+        ")AB",
+        ")",
+        "))",
+        ")(",
+        "(",
+        "()",
+        "A()",
+        "AB(",
+        "(AB",
+        "A(01)B",
+        "A(10)B",
+        "(17)271231",
+        "A)B(C",
+        "((())",
+    ],
+)
+def test_raw_lot_may_start_end_or_consist_of_brackets_in_any_order(lot):
+    assert parse_gs1(f"01{GTIN}10{lot}").lot == lot  # lot last
+    assert parse_gs1(f"]C101{GTIN}10{lot}\r\n").lot == lot
+    d = parse_gs1(f"01{GTIN}10{lot}\x1d17271231")  # lot followed by another field
+    assert (d.lot, d.exp_date) == (lot, date(2027, 12, 31))
+    d = parse_gs1(
+        f"01{GTIN}17271231" + f"10{lot}"
+    )  # lot after a fixed field, no separator needed
+    assert (d.lot, d.exp_date) == (lot, date(2027, 12, 31))
+
+
+def test_a_lot_of_only_whitespace_after_brackets_is_still_an_empty_field():
+    for raw in (f"01{GTIN}10 ", f"01{GTIN}10\x1d17271231", f"(01){GTIN}(10)  "):
+        with pytest.raises(GS1Error):
+            parse_gs1(raw)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        f"01{GTIN}(10)L1",  # hybrid: raw start, bracket field
+        f"(01){GTIN}10L1",  # hybrid: bracket start, raw field (the lot "10L1" has no group)
+        f"abc(01){GTIN}",
+        f"]C1]C1(01){GTIN}",
+        f"]C1]C101{GTIN}",
+        f"x01{GTIN}10L1",
+        f"(01){GTIN}) (10)L1",
+        f")(01){GTIN}",
+        f"0(01){GTIN}",
+    ],
+)
+def test_mixed_or_misplaced_forms_never_crash_and_never_invent_data(raw):
+    try:
+        data = parse_gs1(raw)
+    except GS1Error:
+        return
+    _assert_parse_invariants(data)
+    assert data.gtin == GTIN
+    # anything accepted must have kept the text verbatim: the only legal hybrid is a lot that contains it
+    assert data.lot is None or data.lot.startswith(("L1", "10L1", ") (10)L1"))
+
+
+def test_raw_form_with_a_bracket_inside_a_lot_cannot_smuggle_other_fields():
+    data = parse_gs1(
+        f"01{GTIN}10A(17)271231"
+    )  # looks like an expiry group but is part of the lot
+    assert data.lot == "A(17)271231" and data.exp_date is None
+    data = parse_gs1(f"01{GTIN}10A(30)5")
+    assert data.lot == "A(30)5" and data.qty is None
+
+
+def test_random_lots_round_trip_through_the_raw_form_and_agree_with_brackets_when_possible():
+    rng = random.Random(82)
+    charset = [
+        c
+        for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!\"%&'()*+,-./:;<=>?_"
+    ]
+    for _ in range(3000):
+        lot = "".join(rng.choice(charset) for _ in range(rng.randint(1, 20))).strip()
+        if not lot:
+            continue
+        expect_exp = rng.random() < 0.5
+        raw = f"01{GTIN}10{lot}" + ("\x1d17271231" if expect_exp else "")
+        data = parse_gs1(raw)
+        assert data.lot == lot and (data.exp_date is not None) == expect_exp, raw
+        if "(" not in lot:
+            bracket = f"(01){GTIN}(10){lot}" + ("(17)271231" if expect_exp else "")
+            assert parse_gs1(bracket) == data, bracket
+
+
+def test_a_raw_lot_with_brackets_goes_through_the_whole_page_flow(web, repos, master):
+    path = create(web)
+    raw = "]C1" + f"01{GTIN}" + "10AB(C)D\x1d17271231\r\n"
+    r = scan_post(web, path, raw)
+    assert (
+        r.status_code == 200 and "AB(C)D" in r.text
+    )  # unbound: the panel shows the lot
+    assert (
+        web.post(
+            f"{path}/bind", data={"raw": raw, "item_code": "A1"}, follow_redirects=False
+        ).status_code
+        == 303
+    )
+    assert (
+        scan_post(web, path, f"01{GTIN}10X)Y(Z").status_code == 303
+    )  # bound now: added directly
+    web.post(f"{path}/submit")
+    assert stock(repos) == {("A1", "AB(C)D"): 1, ("A1", "X)Y(Z"): 1}
+    page = web.get("/warehouses/冠亞暫存倉").text
+    assert "AB(C)D" in page and "X)Y(Z" in page

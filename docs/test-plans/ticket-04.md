@@ -101,11 +101,11 @@ The scanner gun is emulated as keyboard wedge: characters typed into the autofoc
 5. NUL bytes accepted into lot and reason. Fixed: control characters in values are `GS1Error`, in reasons `InvalidInput`.
 6. (Observation promoted) A bind to a submitted document returned 409 but kept the binding. Fixed: `documents.bind_and_add_line` checks the draft lock first.
 
-### 5b. Re-verification (commit d6f3a26) - open defect
+### 5b. Re-verification (commit d6f3a26)
 
-7. A raw scanner string whose lot contains `(` is refused, although the raw form carries the lot verbatim (GS1 character set 82 allows parentheses). `parse_gs1` picks the bracket reader whenever `"(" in text`, so `01<GTIN>10AB(C)D` goes to the strict bracket reader and fails with 「無法辨識條碼格式」. Same before the fix (not a regression), but it contradicts the stated intent that only the bracket form rejects such lots. Tests: `test_a_raw_scanner_lot_with_parentheses_is_still_accepted` (6 params, FAIL). Likely fix: choose the bracket reader only when the text starts with `(` (after the optional prefix). Low severity: such lots are rare.
+7. A raw scanner string whose lot contains `(` was refused, because `parse_gs1` chose the bracket reader whenever `"(" in text`. Fixed in 4ae2521: the bracket reader is used only when the text starts with `(` after the optional `]Cx`/`]dx`/`]Qx` prefix and whitespace. Tests `test_a_raw_scanner_lot_with_parentheses_is_still_accepted` (6 params) now pass.
 
-## 5c. Re-verification cases added for d6f3a26
+### 5c. Re-verification cases added for d6f3a26
 
 | Case | Type | Expected | Result |
 |------|------|----------|--------|
@@ -123,9 +123,22 @@ The scanner gun is emulated as keyboard wedge: characters typed into the autofoc
 | strict bracket reading: junk before the first group, dangling `(`, empty/odd AIs, `( 01 )`, `(a0)` | U | clean `GS1Error` | pass |
 | bracket form rejects a lot with `(` | U | `GS1Error` | pass |
 | lots without `(` (including `)`) parse identically in both forms | U | equal | pass |
-| raw form accepts a lot with `(` | U | lot kept verbatim | FAIL (defect 7) |
+| raw form accepts a lot with `(` | U | lot kept verbatim | pass after 4ae2521 (failed on d6f3a26, defect 7) |
 | 3 overlapping creates; 16 simultaneous HTTP creates; document fields intact after a numbering retry | U | distinct numbers, all 303, correct fields | pass |
 | racing binds over HTTP: same GTIN to two items; same pair twice; first sightings of one unlisted GTIN | U | one 303 + one 409 with only the winner's line; two 303; one placeholder, two lines | pass |
+
+### 5d. Re-verification of the reader choice (commit 4ae2521), no open defects
+
+| Case | Type | Expected | Result |
+|------|------|----------|--------|
+| bracket reader after every prefix (none, `]C1`, `]d2`, `]Q3`, `]e0`, prefix + space/newline) and every leading whitespace (space, newline, tab/CRLF, `\x1d`), also between prefix and `(` | U | same data | pass |
+| raw reader after the same prefixes and leading whitespace, lot `A(B)C` followed by `\x1d17271231` and CRLF | U | lot kept verbatim, expiry read | pass |
+| raw lot that starts or ends with a bracket or consists only of brackets (`)AB`, `)`, `))`, `)(`, `(`, `()`, `AB(`, `(AB`, `A(01)B`, `A(10)B`, `(17)271231`, `A)B(C`, `((())`), as last field, followed by `\x1d` + field, and after a fixed field | U | lot verbatim | pass |
+| a raw lot containing `(17)271231` or `(30)5` cannot smuggle an expiry or quantity | U | stays inside the lot, `exp_date`/`qty` None | pass |
+| 3,000 random lots over the GS1 character set (with brackets) round-trip through the raw form; where the lot has no `(` the bracket form gives the identical `GS1Data` | U | equal | pass |
+| hybrids and misplaced text (`01<GTIN>(10)L1`, `(01)<GTIN>10L1`, `abc(01)...`, doubled prefix, `)(01)...`, `0(01)...`, `x01...`) | U | clean `GS1Error`, or verbatim lot; never a crash or invented field | pass |
+| whitespace-only or empty lot in raw and bracket form | U | `GS1Error` | pass |
+| a raw lot with brackets through the page: panel shows it, bind, add, submit, warehouse page | U | stock `AB(C)D` and `X)Y(Z` | pass |
 
 ## 6. Observations (not asserted as failures)
 
