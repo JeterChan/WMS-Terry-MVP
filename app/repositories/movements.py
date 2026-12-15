@@ -87,6 +87,19 @@ class MovementRepo:
             for code, lot, mfg, exp, qty, name in self.session.execute(stmt)
         ]
 
+    def lot_qty(self, *, warehouse: str, item_code: str, lot: str) -> int:
+        """Net pieces of one item+lot in a whole warehouse (every tray and loose stock, any dates)."""
+        inflow = func.sum(case((Movement.to_wh == warehouse, Movement.qty), else_=0))
+        outflow = func.sum(case((Movement.from_wh == warehouse, Movement.qty), else_=0))
+        total = self.session.scalar(
+            select(inflow - outflow).where(
+                Movement.item_code == item_code,
+                Movement.lot == lot,
+                (Movement.to_wh == warehouse) | (Movement.from_wh == warehouse),
+            )
+        )
+        return int(total or 0)
+
     def trays(self, tray_no: str | None = None) -> list[TrayLocation]:
         """Every (warehouse, tray) that currently holds something, optionally for one tray number.
 

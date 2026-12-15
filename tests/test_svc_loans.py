@@ -307,7 +307,7 @@ def test_loans_are_found_as_loans_only(repos, user, tray_s1):
 
 from datetime import date
 
-from app.services.errors import ExpiryReasonRequired
+from app.services.errors import ExpiryReasonRequired, WrongSourceWarehouse
 
 TODAY = date(2026, 12, 15)
 
@@ -387,3 +387,64 @@ def test_a_blank_expiry_reason_does_not_count(repos, user, tray_s1, scan):
     loan = start(repos, user)
     with pytest.raises(ExpiryReasonRequired):
         loans.add_loan_scan(repos, loan, scan("L3", exp="270601"), expiry_reason="   ", today=TODAY)
+
+
+OTHER = "天誠寄存倉"
+
+
+def test_a_lot_held_only_by_the_other_company_warehouse_is_refused(repos, user, tray_s1, scan):
+    stock_loose(repos, user, scan, ["L9"], company="天誠倉")
+    loan = start(repos, user)
+    with pytest.raises(WrongSourceWarehouse) as e:
+        loans.add_loan_scan(repos, loan, scan("L9"))
+    assert str(e.value).startswith("此材料不在 冠亞暫存倉")
+    assert e.value.elsewhere == OTHER
+    assert [l.lot for l in loan.lines] == ["L1"]
+    loans.submit_loan(repos, loan, user)
+    assert loose(repos, OTHER) == {("A1", "L9"): 1}  # nothing of it moved
+
+
+def test_a_lot_in_the_other_warehouse_trays_counts_as_held_there(repos, user, tray_s1, scan):
+    put_in_tray(repos, user, scan, ["L9"], tray_no="T1", company=OTHER)
+    with pytest.raises(WrongSourceWarehouse):
+        loans.add_loan_scan(repos, start(repos, user), scan("L9"))
+
+
+def test_a_lot_the_source_still_holds_is_allowed_even_if_the_other_one_has_it_too(repos, user, tray_s1, scan):
+    stock_loose(repos, user, scan, ["L9"], company="天誠倉")
+    stock_loose(repos, user, scan, ["L9"])
+    line = loans.add_loan_scan(repos, start(repos, user), scan("L9"))
+    assert line.source == "scan"
+
+
+def test_a_lot_the_source_ran_out_of_is_refused_when_the_other_holds_it(repos, user, tray_s1, scan):
+    stock_loose(repos, user, scan, ["L9"], company="天誠倉")
+    first = start(repos, user)
+    loans.add_loan_scan(repos, first, scan("NEG"))  # leaves the source at -1 for NEG; unknown anywhere: allowed
+    loans.submit_loan(repos, first, user)
+    stock_loose(repos, user, scan, ["NEG"], company="天誠倉")
+    with pytest.raises(WrongSourceWarehouse):
+        loans.add_loan_scan(repos, start(repos, user, tray_no="S2"), scan("NEG"))  # source -1, other +1
+
+
+def test_a_lot_found_in_neither_warehouse_is_allowed(repos, user, tray_s1, scan):
+    line = loans.add_loan_scan(repos, start(repos, user), scan("NOWHERE"))
+    assert line.source == "scan"
+
+
+def test_a_lot_that_the_other_warehouse_has_used_up_is_allowed(repos, user, tray_s1, scan):
+    stock_loose(repos, user, scan, ["L9"], company="天誠倉")
+    out = documents.create_document(repos, "loan", OTHER, "林口長庚", user, tray_no="X")
+    documents.add_line(repos, out, scan("L9"))
+    loans.submit_loan(repos, out, user)  # the other warehouse now holds 0 of L9
+    assert loans.add_loan_scan(repos, start(repos, user), scan("L9")).source == "scan"
+
+
+def test_the_wrong_source_check_follows_the_loans_own_source_warehouse(repos, user, bound_item, scan):
+    put_in_tray(repos, user, scan, ["L1"], tray_no="T9", company=OTHER)
+    stock_loose(repos, user, scan, ["L8"])  # held by 冠亞暫存倉
+    loan = start(repos, user, tray_no="T9", frm=OTHER)
+    with pytest.raises(WrongSourceWarehouse) as e:
+        loans.add_loan_scan(repos, loan, scan("L8"))
+    assert str(e.value).startswith("此材料不在 天誠寄存倉")
+

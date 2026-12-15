@@ -12,6 +12,7 @@ from app.services.errors import (
     ExpiryReasonRequired,
     InvalidInput,
     TrayAtHospital,
+    WrongSourceWarehouse,
 )
 from app.services.inventory import MoveSpec
 
@@ -71,6 +72,21 @@ def start_loan(repos: Repositories, from_wh: str, to_wh: str, tray_no: str, user
     return doc
 
 
+def _refuse_if_held_elsewhere(repos: Repositories, loan: Document, item_code: str, lot: str | None) -> None:
+    """A lot the source warehouse has none of, while another company warehouse holds it, is refused.
+
+    Found in neither (or still held by the source): allowed, the ledger may be incomplete (negative
+    sums are tolerated). A refusal rolls back, releasing the draft lock and dropping anything the
+    scan had started (such as a placeholder item).
+    """
+    if lot is None or inventory.lot_qty(repos, loan.from_wh, item_code, lot) > 0:
+        return
+    for other in inventory.warehouses(repos, "company"):
+        if other.code != loan.from_wh and inventory.lot_qty(repos, other.code, item_code, lot) > 0:
+            repos.rollback()
+            raise WrongSourceWarehouse(loan.from_wh, other.code)
+
+
 def taipei_today() -> date:
     """Today's date on a Taiwan wall calendar (no daylight saving time)."""
     return datetime.now(timezone(timedelta(hours=8))).date()
@@ -107,6 +123,7 @@ def add_loan_scan(
                     line.expiry_reason = expiry_reason
                 repos.commit()
                 return line
+    _refuse_if_held_elsewhere(repos, loan, item_code, scan.data.lot)
     return documents.add_line(repos, loan, scan, reason=reason, expiry_reason=expiry_reason)
 
 
