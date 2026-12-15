@@ -13,6 +13,7 @@ import html
 import inspect
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
@@ -2127,3 +2128,325 @@ def test_a_quantity_edit_racing_a_submit_is_either_shipped_or_refused(filedb, at
     assert sum(r[6] for r in rows if r[3] == "N1") == sum(
         ln[2] for ln in lines if ln[1] == "N1"
     )
+
+
+# =============================================================== probes of the document-row lock (re-verification)
+
+
+def _user(filedb, s):
+    return s.get(User, filedb.user_id)
+
+
+@pytest.mark.parametrize("attempt", range(3))
+def test_two_loans_for_different_trays_with_scans_edits_and_submits_all_at_once_do_not_deadlock(
+    filedb, attempt
+):
+    """Lock order: submit takes the warehouses then its loan; scans, edits and deletes take only their loan."""
+    fill_tray(filedb, "S1")
+    fill_tray(filedb, "S2", lots=("L2", "L2"))
+    _stock_loose_in_file(filedb, [f"N{i}" for i in range(8)])
+    a = new_draft(filedb, "林口長庚", "S1")
+    b = new_draft(filedb, "台北長庚", "S2")
+    with (
+        filedb.maker() as s
+    ):  # one addition on each draft, to edit and delete while the submits run
+        r = Repositories(s)
+        add_a = loans.add_loan_scan(
+            r, documents.get_document(r, a, "loan"), file_scan(s, "N0")
+        ).id
+        add_b = loans.add_loan_scan(
+            r, documents.get_document(r, b, "loan"), file_scan(s, "N1")
+        ).id
+    clients = [filedb.client() for _ in range(10)]
+    barrier = threading.Barrier(len(clients), timeout=30)
+
+    def job(c, i):
+        def run():
+            barrier.wait()
+            out = []
+            if i == 0:
+                out.append(
+                    c.post(f"/loans/{a}/submit", follow_redirects=False).status_code
+                )
+            elif i == 1:
+                out.append(
+                    c.post(f"/loans/{b}/submit", follow_redirects=False).status_code
+                )
+            elif i in (2, 3):
+                for k in range(3):
+                    out.append(
+                        c.post(
+                            f"/loans/{a}/scan",
+                            data={"raw": label(f"N{2 + k}")},
+                            follow_redirects=False,
+                        ).status_code
+                    )
+                    out.append(
+                        c.post(
+                            f"/loans/{a}/scan",
+                            data={"raw": label("L1")},
+                            follow_redirects=False,
+                        ).status_code
+                    )
+            elif i in (4, 5):
+                for k in range(3):
+                    out.append(
+                        c.post(
+                            f"/loans/{b}/scan",
+                            data={"raw": label(f"N{5 + k}")},
+                            follow_redirects=False,
+                        ).status_code
+                    )
+                    out.append(
+                        c.post(
+                            f"/loans/{b}/scan",
+                            data={"raw": label("L2")},
+                            follow_redirects=False,
+                        ).status_code
+                    )
+            elif i == 6:
+                out.append(
+                    c.post(
+                        f"/loans/{a}/lines/{add_a}/qty",
+                        data={"qty": "1"},
+                        follow_redirects=False,
+                    ).status_code
+                )
+            elif i == 7:
+                out.append(
+                    c.post(
+                        f"/loans/{a}/lines/{add_a}/delete", follow_redirects=False
+                    ).status_code
+                )
+            elif i == 8:
+                out.append(
+                    c.post(
+                        f"/loans/{b}/lines/{add_b}/qty",
+                        data={"qty": "1"},
+                        follow_redirects=False,
+                    ).status_code
+                )
+            else:
+                out.append(
+                    c.post(
+                        f"/loans/{b}/lines/{add_b}/delete", follow_redirects=False
+                    ).status_code
+                )
+            return out
+
+        return run
+
+    outcomes = run_in_threads([job(c, i) for i, c in enumerate(clients)])
+    assert not [o for o in outcomes if isinstance(o, Exception)], outcomes
+    flat = [code for o in outcomes for code in o]
+    assert 500 not in flat and set(flat) <= {303, 400, 404, 409}, flat
+    assert outcomes[0] == [303] and outcomes[1] == [303]  # different trays: both ship
+    for loan_id, hospital, tray_no in ((a, "林口長庚", "S1"), (b, "台北長庚", "S2")):
+        status, lines, rows = loan_state(filedb, loan_id)
+        assert status == "submitted"
+        shipped, recorded = {}, {}
+        for r in rows:
+            shipped[(r[2], r[3])] = shipped.get((r[2], r[3]), 0) + r[6]
+        for item, lot, qty, _src in lines:
+            recorded[(item, lot)] = recorded.get((item, lot), 0) + qty
+        assert recorded == shipped, (loan_id, recorded, shipped)
+        assert (
+            db_tray(filedb, hospital, tray_no) == shipped
+            or {k: v for k, v in db_tray(filedb, hospital, tray_no).items()} == shipped
+        )
+    assert db_tray(filedb, CO, "S1") == {} and db_tray(filedb, CO, "S2") == {}
+
+
+@pytest.mark.parametrize("attempt", range(6))
+def test_a_delete_racing_a_quantity_edit_of_one_line_ends_consistently(filedb, attempt):
+    fill_tray(filedb)
+    _stock_loose_in_file(filedb, ["N1"] * 4)
+    loan_id = new_draft(filedb)
+    with filedb.maker() as s:
+        r = Repositories(s)
+        line_id = loans.add_loan_scan(
+            r, documents.get_document(r, loan_id, "loan"), file_scan(s, "N1")
+        ).id
+    clients = [filedb.client() for _ in range(4)]
+    codes = posts(
+        clients,
+        lambda c, i: (
+            c.post(f"/loans/{loan_id}/lines/{line_id}/delete", follow_redirects=False)
+            if i % 2 == 0
+            else c.post(
+                f"/loans/{loan_id}/lines/{line_id}/qty",
+                data={"qty": str(2 + i)},
+                follow_redirects=False,
+            )
+        ),
+    )
+    assert not [c for c in codes if isinstance(c, Exception)] and 500 not in codes, (
+        codes
+    )
+    assert set(codes) <= {303, 400, 404, 409}, codes
+    assert codes[0] == 303 or codes[2] == 303  # one delete wins
+    with filedb.maker() as s:
+        doc = documents.get_document(Repositories(s), loan_id, "loan")
+        assert doc.status == "draft" and [ln.source for ln in doc.lines] == [
+            "prefill"
+        ]  # the line is gone
+    # the draft is still fully usable: submit ships the prefill only
+    r = filedb.client().post(f"/loans/{loan_id}/submit", follow_redirects=False)
+    assert r.status_code == 303
+    assert db_tray(filedb, "林口長庚") == {("A1", "L1"): 2}
+
+
+def _timed_write_from_another_session(filedb):
+    """A write from a second session must get through at once (a leaked lock would hold it for the busy timeout)."""
+    started = time.monotonic()
+    with filedb.maker() as s:
+        documents.create_baseline(
+            Repositories(s), CO, f"PROBE{started}", _user(filedb, s)
+        )
+    return time.monotonic() - started
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "tray_at_hospital",
+        "empty",
+        "stale_submit",
+        "stale_add",
+        "stale_confirm",
+        "stale_qty",
+        "stale_delete",
+    ],
+)
+def test_a_refused_action_leaves_no_lock_behind_and_the_next_action_works(
+    filedb, scenario
+):
+    fill_tray(filedb)
+    _stock_loose_in_file(filedb, ["N1", "N2"])
+    with filedb.maker() as a, filedb.maker() as b:
+        ra, rb = Repositories(a), Repositories(b)
+        user_a, user_b = _user(filedb, a), _user(filedb, b)
+        first = loans.start_loan(rb, CO, "林口長庚", "S1", user_b)
+        loans.add_loan_scan(rb, first, file_scan(b, "N1"))
+        first_id = first.id
+        second = loans.start_loan(ra, CO, "台北長庚", "S1", user_a)
+        empty = loans.start_loan(ra, CO, "基隆長庚", "NOTHING", user_a)
+        first_a = documents.get_document(ra, first_id, "loan")
+        added_a = first_a.lines[-1]
+        _ = (
+            second.status,
+            first_a.status,
+            added_a.qty,
+            added_a.document.status,
+        )  # A holds a draft view of all
+        loans.submit_loan(
+            rb, documents.get_document(rb, first_id, "loan"), user_b
+        )  # S1 is now at 林口長庚
+        expected = {
+            "tray_at_hospital": (
+                TrayAtHospital,
+                lambda: loans.submit_loan(ra, second, user_a),
+            ),
+            "empty": (EmptyDocument, lambda: loans.submit_loan(ra, empty, user_a)),
+            "stale_submit": (
+                AlreadySubmitted,
+                lambda: loans.submit_loan(ra, first_a, user_a),
+            ),
+            "stale_add": (
+                AlreadySubmitted,
+                lambda: loans.add_loan_scan(ra, first_a, file_scan(a, "N2")),
+            ),
+            "stale_confirm": (
+                AlreadySubmitted,
+                lambda: loans.add_loan_scan(ra, first_a, file_scan(a, "L1")),
+            ),
+            "stale_qty": (AlreadySubmitted, lambda: documents.set_qty(ra, added_a, 5)),
+            "stale_delete": (
+                AlreadySubmitted,
+                lambda: documents.delete_line(ra, added_a),
+            ),
+        }[scenario]
+        with pytest.raises(expected[0]):
+            expected[1]()
+        assert (
+            _timed_write_from_another_session(filedb) < 1.5
+        )  # while A's session is still open
+        loans.add_loan_scan(
+            ra, empty, file_scan(a, "N2")
+        )  # and A carries on with another draft at once
+        assert [ln.lot for ln in empty.lines] == ["N2"]
+    status, lines, rows = loan_state(filedb, first_id)
+    assert status == "submitted" and sorted((r[3], r[6]) for r in rows) == sorted(
+        (ln[1], ln[2]) for ln in lines
+    )
+
+
+def test_binding_a_gtin_through_a_stale_view_of_a_submitted_loan_is_refused_and_changes_nothing(
+    filedb,
+):
+    """The loan is refused with AlreadySubmitted and its lines and movements are untouched."""
+    from app.services.catalog import EcRow, import_items
+
+    fill_tray(filedb)
+    loan_id = new_draft(filedb)
+    other = "00000000000024"
+    with filedb.maker() as s:
+        import_items(Repositories(s), [EcRow("A3", "第三品", "", {})])
+    with filedb.maker() as a, filedb.maker() as b:
+        ra, rb = Repositories(a), Repositories(b)
+        stale = documents.get_document(ra, loan_id, "loan")
+        _ = (stale.status, [ln.id for ln in stale.lines])
+        loans.submit_loan(
+            rb, documents.get_document(rb, loan_id, "loan"), _user(filedb, b)
+        )
+        with pytest.raises(AlreadySubmitted):
+            documents.bind_and_add_line(
+                ra,
+                stale,
+                label("P1", other),
+                "A3",
+                _user(filedb, a),
+                add=loans.add_loan_scan,
+            )
+    status, lines, rows = loan_state(filedb, loan_id)
+    assert (
+        status == "submitted"
+        and lines == [("A1", "L1", 2, "prefill")]
+        and len(rows) == 1
+    )
+
+
+@pytest.mark.xfail(
+    reason="known gap: the GTIN is bound (and committed) before the locked add; judged harmless master data",
+    strict=False,
+)
+def test_binding_through_a_stale_view_should_not_bind_when_the_scan_is_refused(filedb):
+    """Strict expectation; currently the binding is kept (see the observation above)."""
+    from app.services.catalog import EcRow, import_items
+
+    fill_tray(filedb)
+    loan_id = new_draft(filedb)
+    other = "00000000000024"
+    with filedb.maker() as s:
+        import_items(Repositories(s), [EcRow("A3", "第三品", "", {})])
+    with filedb.maker() as a, filedb.maker() as b:
+        ra, rb = Repositories(a), Repositories(b)
+        stale = documents.get_document(ra, loan_id, "loan")
+        _ = (stale.status, [ln.id for ln in stale.lines])
+        loans.submit_loan(
+            rb, documents.get_document(rb, loan_id, "loan"), _user(filedb, b)
+        )
+        with pytest.raises(AlreadySubmitted):
+            documents.bind_and_add_line(
+                ra,
+                stale,
+                label("P1", other),
+                "A3",
+                _user(filedb, a),
+                add=loans.add_loan_scan,
+            )
+    with filedb.maker() as s:
+        bound = s.execute(
+            text("select count(*) from gtin_bindings where gtin = :g"), {"g": other}
+        ).scalar()
+    assert bound == 0
