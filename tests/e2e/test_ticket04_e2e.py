@@ -405,8 +405,10 @@ def test_full_inbound_journey_with_a_scanner_gun(page: Page, fresh_server):
     expect(page.get_by_text("配對的倉庫不同")).to_be_visible()
     expect(page.locator(".error")).to_contain_text("天誠寄存倉")
     expect(page.locator(".error")).to_contain_text("配對倉庫是「冠亞暫存倉」")
+    # The gun's terminator is the Enter that `scan` presses. (The old text ended in "\r" as well, which typed
+    # one Enter and then pressed another: two submits, and under load the first navigation was aborted.)
     scan(
-        page, "]C1" + "01047198869721911126020410" + "25M145" + "\r"
+        page, "]C1" + "01047198869721911126020410" + "25M145"
     )  # bound already: added straight away
     assert line_cells(page, 0)[:3] == ["A1001", "脊椎椎弓根螺釘", "25M145"]
     page.reload()
