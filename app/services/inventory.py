@@ -11,6 +11,7 @@ from app.textutil import has_control_chars
 Location = tuple[str, str | None]  # (warehouse code, tray number or None)
 
 MAX_QTY = 1_000_000
+MAX_TRAY_NO_LENGTH = 50
 
 
 @dataclass
@@ -64,6 +65,28 @@ def company_warehouse_content(repos: Repositories, code: str) -> list[LotBalance
     if warehouse is None or warehouse.kind != "company":
         raise NotFound(f"找不到公司倉庫 {code}")
     return content(repos, code)
+
+
+def clean_tray_no(text: str | None) -> str:
+    """A 出貨盤編號 typed by hand: trimmed, non-empty, bounded, no control characters."""
+    tray_no = (text or "").strip()
+    if not tray_no:
+        raise InvalidInput("請輸入出貨盤編號")
+    if has_control_chars(tray_no):
+        raise InvalidInput("出貨盤編號不可包含控制字元")
+    if len(tray_no) > MAX_TRAY_NO_LENGTH:
+        raise InvalidInput(f"出貨盤編號不可超過 {MAX_TRAY_NO_LENGTH} 字")
+    return tray_no
+
+
+def tray_content(repos: Repositories, warehouse: str, tray_no: str) -> list[LotBalance]:
+    """What one 出貨盤 holds in a company warehouse, per item and lot; loose stock is not mixed in."""
+    company_warehouse_content(repos, warehouse)  # NotFound unless it is a company warehouse
+    try:
+        tray_no = clean_tray_no(tray_no)
+    except InvalidInput:
+        raise NotFound("找不到出貨盤") from None
+    return content(repos, warehouse, tray_no)
 
 
 def check_qty(qty: int) -> int:

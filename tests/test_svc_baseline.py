@@ -1,0 +1,165 @@
+import pytest
+
+from app.services import documents, inventory
+from app.services.errors import AlreadySubmitted, EmptyDocument, InvalidInput, NotFound
+
+
+def tray(repos, warehouse, tray_no):
+    return {(b.item_code, b.lot): b.qty for b in inventory.tray_content(repos, warehouse, tray_no)}
+
+
+def loose(repos, warehouse):
+    return {(b.item_code, b.lot): b.qty for b in inventory.content(repos, warehouse, None)}
+
+
+def new_baseline(repos, user, company="冠亞暫存倉", tray_no="S1"):
+    return documents.create_baseline(repos, company, tray_no, user)
+
+
+def test_baseline_puts_scanned_lots_into_the_tray(repos, user, bound_item, scan):
+    doc = new_baseline(repos, user)
+    documents.add_line(repos, doc, scan("L1"))
+    documents.add_line(repos, doc, scan("L1"))
+    documents.add_line(repos, doc, scan("L2"))
+    documents.submit_simple(repos, doc, user)
+    assert tray(repos, "冠亞暫存倉", "S1") == {("A1", "L1"): 2, ("A1", "L2"): 1}
+    assert doc.status == "submitted"
+
+
+def test_baseline_numbers_count_up_from_base_0001_independently_of_inbound(repos, user):
+    documents.create_inbound(repos, "冠亞倉", None, user)
+    numbers = [new_baseline(repos, user, tray_no=f"S{i}").number for i in range(3)]
+    assert numbers == ["BASE-0001", "BASE-0002", "BASE-0003"]
+
+
+def test_baseline_leaves_loose_stock_alone(repos, user, bound_item, scan):
+    inbound = documents.create_inbound(repos, "冠亞倉", None, user)
+    documents.add_line(repos, inbound, scan("L9"))
+    documents.add_line(repos, inbound, scan("L9"))
+    documents.submit_simple(repos, inbound, user)
+    doc = new_baseline(repos, user)
+    documents.add_line(repos, doc, scan("L1"))
+    documents.submit_simple(repos, doc, user)
+    assert loose(repos, "冠亞暫存倉") == {("A1", "L9"): 2}
+    assert tray(repos, "冠亞暫存倉", "S1") == {("A1", "L1"): 1}
+    # the warehouse as a whole holds both
+    assert {(b.lot): b.qty for b in inventory.content(repos, "冠亞暫存倉")} == {"L9": 2, "L1": 1}
+
+
+def test_nothing_reaches_the_tray_before_submit(repos, user, bound_item, scan):
+    doc = new_baseline(repos, user)
+    documents.add_line(repos, doc, scan("L1"))
+    assert tray(repos, "冠亞暫存倉", "S1") == {}
+
+
+@pytest.mark.parametrize("bad", ["", "   ", None, "a\x00b", "a\tb", "a\nb", "a\x7fb", "S" * 51])
+def test_the_tray_number_must_be_non_empty_bounded_and_free_of_control_characters(repos, user, bad):
+    with pytest.raises(InvalidInput):
+        documents.create_baseline(repos, "冠亞暫存倉", bad, user)
+    assert documents.list_documents(repos, "baseline") == []
+
+
+def test_the_tray_number_is_trimmed_and_may_be_up_to_50_characters(repos, user, bound_item, scan):
+    doc = documents.create_baseline(repos, "冠亞暫存倉", "  S1  ", user)
+    assert doc.tray_no == "S1"
+    assert documents.create_baseline(repos, "冠亞暫存倉", "S" * 50, user).tray_no == "S" * 50
+
+
+@pytest.mark.parametrize("bad", ["冠亞倉", "林口長庚", "期初", "已使用", "不存在", "冠亞\x00暫存倉"])
+def test_a_baseline_only_goes_into_a_company_warehouse(repos, user, bad):
+    with pytest.raises(InvalidInput):
+        documents.create_baseline(repos, bad, "S1", user)
+
+
+def test_baseline_cannot_be_made_with_another_source(repos, user):
+    with pytest.raises(InvalidInput):
+        documents.create_document(repos, "baseline", "冠亞倉", "冠亞暫存倉", user, tray_no="S1")
+
+
+def test_a_baseline_is_a_baseline_document_not_an_inbound_one(repos, user):
+    doc = new_baseline(repos, user)
+    assert documents.get_document(repos, doc.id, "baseline") is doc
+    with pytest.raises(NotFound):
+        documents.get_document(repos, doc.id, "inbound")
+    assert [d.id for d in documents.list_documents(repos, "baseline")] == [doc.id]
+    assert documents.list_documents(repos, "inbound") == []
+
+
+def test_unknown_items_need_a_reason_on_a_baseline_too(repos, user, scan):
+    from app.services.errors import ReasonRequired
+
+    doc = new_baseline(repos, user)
+    with pytest.raises(ReasonRequired):
+        documents.add_line(repos, doc, scan("L1"))
+    documents.add_line(repos, doc, scan("L1"), reason="新品，EC 尚未建檔")
+    documents.submit_simple(repos, doc, user)
+    assert tray(repos, "冠亞暫存倉", "S1") == {("UNREG-04719886972191", "L1"): 1}
+
+
+def test_quantity_edit_and_line_deletion_work_before_submit(repos, user, bound_item, scan):
+    doc = new_baseline(repos, user)
+    keep = documents.add_line(repos, doc, scan("L1"))
+    drop = documents.add_line(repos, doc, scan("L2"))
+    documents.set_qty(repos, keep, 5)
+    documents.delete_line(repos, drop)
+    documents.submit_simple(repos, doc, user)
+    assert tray(repos, "冠亞暫存倉", "S1") == {("A1", "L1"): 5}
+
+
+def test_a_submitted_baseline_is_locked_and_cannot_be_submitted_twice(repos, user, bound_item, scan):
+    doc = new_baseline(repos, user)
+    line = documents.add_line(repos, doc, scan("L1"))
+    documents.submit_simple(repos, doc, user)
+    with pytest.raises(AlreadySubmitted):
+        documents.add_line(repos, doc, scan("L2"))
+    with pytest.raises(AlreadySubmitted):
+        documents.set_qty(repos, line, 9)
+    with pytest.raises(AlreadySubmitted):
+        documents.delete_line(repos, line)
+    with pytest.raises(AlreadySubmitted):
+        documents.submit_simple(repos, doc, user)
+    assert tray(repos, "冠亞暫存倉", "S1") == {("A1", "L1"): 1}
+
+
+def test_an_empty_baseline_cannot_be_submitted(repos, user):
+    doc = new_baseline(repos, user)
+    with pytest.raises(EmptyDocument):
+        documents.submit_simple(repos, doc, user)
+    assert doc.status == "draft"
+
+
+def test_baseline_draws_stock_from_the_opening_location_which_may_go_negative(repos, user, bound_item, scan):
+    doc = new_baseline(repos, user)
+    documents.add_line(repos, doc, scan("L1"))
+    documents.submit_simple(repos, doc, user)
+    assert {(b.lot): b.qty for b in inventory.content(repos, "期初")} == {"L1": -1}
+
+
+def test_the_same_lot_in_two_trays_is_kept_apart(repos, user, bound_item, scan):
+    for tray_no, count in (("S1", 2), ("S2", 3)):
+        doc = new_baseline(repos, user, tray_no=tray_no)
+        for _ in range(count):
+            documents.add_line(repos, doc, scan("L1"))
+        documents.submit_simple(repos, doc, user)
+    assert tray(repos, "冠亞暫存倉", "S1") == {("A1", "L1"): 2}
+    assert tray(repos, "冠亞暫存倉", "S2") == {("A1", "L1"): 3}
+    assert loose(repos, "冠亞暫存倉") == {}
+
+
+def test_a_second_baseline_for_the_same_tray_adds_to_it(repos, user, bound_item, scan):
+    for _ in range(2):
+        doc = new_baseline(repos, user)
+        documents.add_line(repos, doc, scan("L1"))
+        documents.submit_simple(repos, doc, user)
+    assert tray(repos, "冠亞暫存倉", "S1") == {("A1", "L1"): 2}
+
+
+def test_tray_content_is_only_for_company_warehouses_and_sane_tray_numbers(repos, user):
+    for bad_wh in ("冠亞倉", "林口長庚", "不存在"):
+        with pytest.raises(NotFound):
+            inventory.tray_content(repos, bad_wh, "S1")
+    for bad_tray in ("", "  ", "a\x00b", "S" * 51):
+        with pytest.raises(NotFound):
+            inventory.tray_content(repos, "冠亞暫存倉", bad_tray)
+    assert inventory.tray_content(repos, "冠亞暫存倉", "從沒用過") == []
+
