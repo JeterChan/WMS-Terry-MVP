@@ -60,6 +60,7 @@ def add_loan_scan(
     for line in loan.lines:
         if line.source == "prefill" and (line.item_code, line.lot) == (item_code, scan.data.lot):
             if repos.documents.confirm_one(line):
+                repos.commit()
                 return line
     repos.documents.refresh(loan)  # a concurrent submit must not be missed by a stale status
     return documents.add_line(repos, loan, scan, reason=reason)
@@ -72,9 +73,16 @@ def submit_loan(repos: Repositories, loan: Document, user: User) -> None:
     _require_draft(loan)
     if not loan.lines:
         raise EmptyDocument("單據沒有任何行，不能送出")
-    _refuse_if_at_hospital(repos, loan.tray_no)
-    if not repos.documents.mark_submitted(loan, utcnow()):
-        raise AlreadySubmitted("單據已送出")
+    # Loans of one tray may be submitted at the same moment from different drafts. Queue them on the
+    # company warehouses first, so the "tray is at a hospital" check below sees every earlier submit.
+    repos.warehouses.lock([w.code for w in inventory.warehouses(repos, "company")])
+    try:
+        _refuse_if_at_hospital(repos, loan.tray_no)
+        if not repos.documents.mark_submitted(loan, utcnow()):
+            raise AlreadySubmitted("單據已送出")
+    except (TrayAtHospital, AlreadySubmitted):
+        repos.rollback()  # let go of the lock; nothing was written
+        raise
     inventory.post(
         repos,
         document=loan,
