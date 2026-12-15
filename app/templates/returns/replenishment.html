@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}補貨清單 {{ doc.number }} - 批號追蹤 PoC{% endblock %}
+{% block content %}
+<h1>補貨清單　{{ doc.number }}</h1>
+<p>依這次退回的消耗（醫院用掉的件數），按品項與批號列出需向原廠補回的數量。</p>
+{% if rows %}
+<table>
+  <thead><tr><th>品項編碼</th><th>品項名稱</th><th>批號</th><th>數量</th></tr></thead>
+  <tbody>
+    {% for code, name, lot, qty in rows %}
+    <tr><td>{{ code }}</td><td>{{ name }}</td><td>{{ lot or "" }}</td><td>{{ qty }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>這次退回沒有消耗，不需要補貨。</p>
+{% endif %}
+<p><a href="/returns/{{ doc.id }}">回退回單 {{ doc.number }}</a>　<a href="/returns">回退回列表</a></p>
+{% endblock %}

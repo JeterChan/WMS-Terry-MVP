@@ -25,7 +25,9 @@ from app.services.errors import (
     GtinConflict,
     InvalidInput,
     NotFound,
+    NotSubmitted,
     ReasonRequired,
+    ReturnExists,
     TrayAtHospital,
     WrongSourceWarehouse,
 )
@@ -45,6 +47,8 @@ STATUS = {
     AlreadySubmitted: 409,
     GtinConflict: 409,
     TrayAtHospital: 409,
+    ReturnExists: 409,
+    NotSubmitted: 409,
     WrongSourceWarehouse: 409,
 }
 HANDLED = tuple(STATUS)

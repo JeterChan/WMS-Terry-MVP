@@ -25,6 +25,8 @@ __all__ = [
     "submit_return",
     "replenishment_list",
     "get_return",
+    "parse_id",
+    "parse_used",
     "open_loans",
     "draft_returns",
 ]
@@ -53,6 +55,23 @@ def _shipped(repos: Repositories, loan: Document) -> dict[tuple, int]:
             key = (m.item_code, m.lot, m.mfg_date, m.exp_date)
             shipped[key] = shipped.get(key, 0) + m.qty
     return shipped
+
+
+MAX_ID = 2**31 - 1
+
+
+def parse_id(text: str) -> int:
+    """A document id typed or posted in a form: plain ASCII digits within the database's range."""
+    if not (text.isascii() and text.isdigit() and len(text) <= 10 and 1 <= int(text) <= MAX_ID):
+        raise InvalidInput("請選擇要退回的借出單")
+    return int(text)
+
+
+def parse_used(text: str) -> int:
+    """A used count typed into a form: plain ASCII digits, no sign, spaces or control characters."""
+    if not (text.isascii() and text.isdigit() and len(text) <= 9):
+        raise InvalidInput("用掉件數必須是 0 以上的整數")
+    return int(text)
 
 
 def get_return(repos: Repositories, return_id: int) -> Document:
