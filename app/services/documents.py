@@ -1,6 +1,6 @@
 """Documents (單據): a draft collects scanned lines; submitting turns them into movements."""
 
-from app.models import Document, DocumentLine, User, utcnow
+from app.models import Document, DocumentLine, Item, User, utcnow
 from app.repositories import Repositories
 from app.seed import OPENING
 from app.textutil import has_control_chars
@@ -20,7 +20,11 @@ PREFIX = {"inbound": "IN", "baseline": "BASE", "exchange_out": "EXC", "loan": "O
 
 # Which kinds of warehouse each document kind moves between: (from kind, to kind).
 # Later document kinds add their own entry here.
-ROUTES = {"inbound": ("supplier", "company"), "baseline": ("opening", "company")}
+ROUTES = {
+    "inbound": ("supplier", "company"),
+    "baseline": ("opening", "company"),
+    "loan": ("company", "hospital"),
+}
 
 # Kinds that move loose stock only: they must never carry a tray number.
 NO_TRAY_KINDS = ("inbound", "exchange_out")
@@ -36,6 +40,15 @@ def paired_company(repos: Repositories, supplier_code: str) -> str:
     return supplier.paired_with
 
 
+def check_route(repos: Repositories, kind: str, from_wh: str, to_wh: str) -> None:
+    """Both warehouses must be of the kinds this document kind moves between."""
+    if kind in ROUTES:
+        for code, expected in zip((from_wh, to_wh), ROUTES[kind]):
+            warehouse = None if has_control_chars(code) else repos.warehouses.get(code)
+            if warehouse is None or warehouse.kind != expected:
+                raise InvalidInput(f"倉庫 {code} 不適用於此單據")
+
+
 def create_document(
     repos: Repositories,
     kind: str,
@@ -45,18 +58,15 @@ def create_document(
     *,
     tray_no: str | None = None,
     loan_id: int | None = None,
+    commit: bool = True,
 ) -> Document:
     if kind not in PREFIX:
         raise InvalidInput(f"未知的單據類型 {kind}")
-    if kind == "baseline":
+    if kind in ("baseline", "loan"):
         tray_no = inventory.clean_tray_no(tray_no)
     elif kind in NO_TRAY_KINDS and tray_no is not None:
         raise InvalidInput("此單據類型不使用出貨盤編號")
-    if kind in ROUTES:
-        for code, expected in zip((from_wh, to_wh), ROUTES[kind]):
-            warehouse = None if has_control_chars(code) else repos.warehouses.get(code)
-            if warehouse is None or warehouse.kind != expected:
-                raise InvalidInput(f"倉庫 {code} 不適用於此單據")
+    check_route(repos, kind, from_wh, to_wh)
     overridden = kind == "inbound" and to_wh != paired_company(repos, from_wh)
     user_id = user.id
     doc = repos.documents.add_numbered(
@@ -72,7 +82,8 @@ def create_document(
             created_by=user_id,
         ),
     )
-    repos.commit()
+    if commit:
+        repos.commit()
     return doc
 
 
@@ -109,6 +120,18 @@ def _require_draft(doc: Document) -> None:
         raise AlreadySubmitted("單據已送出，不能再修改")
 
 
+def lock_draft(repos: Repositories, doc: Document) -> None:
+    """Serialise on the document before writing to it: refuse when it is no longer a draft.
+
+    Every write to a draft (add or confirm a line, edit, delete) and the submit take this lock, so a
+    write is either part of what the submit moves or is refused; the lock lasts until the caller
+    commits. On refusal the transaction is rolled back and the lock released.
+    """
+    if not repos.documents.lock_draft(doc):
+        repos.rollback()
+        raise AlreadySubmitted("單據已送出，不能再修改")
+
+
 def _clean_reason(reason: str | None) -> str | None:
     reason = (reason or "").strip()
     if has_control_chars(reason):
@@ -116,6 +139,15 @@ def _clean_reason(reason: str | None) -> str | None:
     if len(reason) > MAX_REASON_LENGTH:
         raise InvalidInput(f"原因不可超過 {MAX_REASON_LENGTH} 字")
     return reason or None
+
+
+def scan_item(repos: Repositories, scan: ScanResult, reason: str | None) -> Item:
+    """The master item a scan belongs to; an item missing from the master needs a reason."""
+    if scan.item is not None:
+        return scan.item
+    if _clean_reason(reason) is None:
+        raise ReasonRequired("主檔找不到此品項，請填寫原因才能登錄")
+    return repos.items.get_or_create_unregistered(scan.data.gtin)
 
 
 def add_line(
@@ -132,11 +164,8 @@ def add_line(
     _require_draft(doc)
     inventory.check_qty(qty)
     reason = _clean_reason(reason)
-    item = scan.item
-    if item is None:
-        if reason is None:
-            raise ReasonRequired("主檔找不到此品項，請填寫原因才能登錄")
-        item = repos.items.get_or_create_unregistered(scan.data.gtin)
+    item = scan_item(repos, scan, reason)
+    lock_draft(repos, doc)
     line = repos.documents.add_line(
         DocumentLine(
             document=doc,
@@ -155,23 +184,45 @@ def add_line(
 
 
 def bind_and_add_line(
-    repos: Repositories, doc: Document, raw: str, item_code: str, user: User
+    repos: Repositories, doc: Document, raw: str, item_code: str, user: User, add=None
 ) -> DocumentLine:
-    """Bind the scan's GTIN to an item, then add the scan as a line; a locked document binds nothing."""
+    """Bind the scan's GTIN to an item, then add the scan as a line; a locked document binds nothing.
+
+    `add(repos, doc, scan)` is how the document kind takes a scan in; plain `add_line` by default.
+    """
     _require_draft(doc)
     catalog.bind_gtin(repos, catalog.resolve_scan(repos, raw).data.gtin, item_code, user)
-    return add_line(repos, doc, catalog.resolve_scan(repos, raw))
+    return (add or add_line)(repos, doc, catalog.resolve_scan(repos, raw))
+
+
+def _require_editable(line: DocumentLine) -> None:
+    """A draft's own scan lines can be edited; lines prefilled from a tray follow the tray."""
+    _require_draft(line.document)
+    if line.source == "prefill":
+        raise InvalidInput("帶入行不能修改或刪除")
+
+
+def _lock_line(repos: Repositories, line: DocumentLine) -> DocumentLine:
+    """Lock the line's draft document and reload the line; NotFound if another request deleted it."""
+    line_id = line.id
+    lock_draft(repos, line.document)
+    fresh = repos.documents.get_line(line_id)
+    if fresh is None:
+        repos.rollback()
+        raise NotFound("找不到單據行")
+    return fresh
 
 
 def set_qty(repos: Repositories, line: DocumentLine, qty: int) -> None:
-    _require_draft(line.document)
-    line.qty = inventory.check_qty(qty)
+    _require_editable(line)
+    qty = inventory.check_qty(qty)
+    _lock_line(repos, line).qty = qty
     repos.commit()
 
 
 def delete_line(repos: Repositories, line: DocumentLine) -> None:
-    _require_draft(line.document)
-    repos.documents.delete_line(line)
+    _require_editable(line)
+    repos.documents.delete_line(_lock_line(repos, line))
     repos.commit()
 
 
@@ -184,9 +235,12 @@ def submit_simple(repos: Repositories, doc: Document, user: User) -> None:
     if doc.kind not in ("inbound", "baseline"):
         raise InvalidInput(f"不支援送出 {doc.kind} 單據")
     _require_draft(doc)
+    lock_draft(repos, doc)  # from here on the lines cannot change under us
     if not doc.lines:
+        repos.rollback()
         raise EmptyDocument("單據沒有任何掃描行，不能送出")
     if not repos.documents.mark_submitted(doc, utcnow()):
+        repos.rollback()
         raise AlreadySubmitted("單據已送出")
     inventory.post(
         repos,

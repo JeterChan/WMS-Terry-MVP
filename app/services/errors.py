@@ -28,3 +28,12 @@ class AlreadySubmitted(ValueError):
 
 class EmptyDocument(ValueError):
     """A document without any line cannot be submitted."""
+
+
+class TrayAtHospital(ValueError):
+    """The 出貨盤 is still in a hospital warehouse and cannot be loaned out again (message is shown)."""
+
+    def __init__(self, tray_no: str, hospital: str):
+        super().__init__(f"出貨盤 {tray_no} 目前在 {hospital}")
+        self.tray_no = tray_no
+        self.hospital = hospital

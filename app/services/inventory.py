@@ -98,9 +98,17 @@ def clean_tray_no(text: str | None) -> str:
     return tray_no
 
 
+def tray_warehouse(repos: Repositories, code: str) -> Warehouse:
+    """A warehouse a 出貨盤 can sit in: a company warehouse, or a hospital warehouse while on loan."""
+    warehouse = None if has_control_chars(code) else repos.warehouses.get(code)
+    if warehouse is None or warehouse.kind not in ("company", "hospital"):
+        raise NotFound(f"找不到倉庫 {code}")
+    return warehouse
+
+
 def tray_content(repos: Repositories, warehouse: str, tray_no: str) -> list[LotBalance]:
-    """What one 出貨盤 holds in a company warehouse, per item and lot; loose stock is not mixed in."""
-    company_warehouse_content(repos, warehouse)  # NotFound unless it is a company warehouse
+    """What one 出貨盤 holds in a company or hospital warehouse, per item and lot; loose stock is not mixed in."""
+    tray_warehouse(repos, warehouse)  # NotFound unless it is a company or hospital warehouse
     try:
         tray_no = clean_tray_no(tray_no)
     except InvalidInput:

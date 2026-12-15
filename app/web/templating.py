@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -20,3 +21,16 @@ def tray_url(warehouse: str, tray_no: str) -> str:
 
 
 templates.env.filters["tray_url"] = lambda tray_no, warehouse: tray_url(warehouse, tray_no)
+
+
+TAIPEI = timezone(timedelta(hours=8))  # Taiwan has no daylight saving time
+
+
+def taipei(moment: datetime) -> str:
+    """A stored UTC moment as Taiwan time for the screen (naive values, as SQLite returns them, are UTC)."""
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(TAIPEI).strftime("%Y-%m-%d %H:%M")
+
+
+templates.env.filters["taipei"] = taipei

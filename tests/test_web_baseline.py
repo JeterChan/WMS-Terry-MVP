@@ -191,7 +191,7 @@ def test_the_trays_page_says_where_each_tray_is_and_can_search_one(logged_in_cli
 
 
 def test_the_tray_page_is_a_404_for_non_company_warehouses_and_a_never_used_tray_is_empty(logged_in_client):
-    assert logged_in_client.get("/warehouses/林口長庚/trays/S1").status_code == 404
+    assert logged_in_client.get("/warehouses/冠亞倉/trays/S1").status_code == 404  # hospitals are served since #6
     assert logged_in_client.get("/warehouses/不存在/trays/S1").status_code == 404
     page = logged_in_client.get("/warehouses/冠亞暫存倉/trays/從沒用過")
     assert page.status_code == 200 and "尚無內容" in page.text

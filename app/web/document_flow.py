@@ -1,9 +1,10 @@
-"""The scan-and-submit page flow shared by every simple document kind (inbound, baseline).
+"""The scan-and-submit page flow shared by every scanned document kind (inbound, baseline, loan).
 
 A document page lists its scanned lines and offers scan, bind, unregistered, quantity edit,
 line delete and submit. `add_document_routes` registers those routes under a kind's URL prefix.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -24,6 +25,7 @@ from app.services.errors import (
     InvalidInput,
     NotFound,
     ReasonRequired,
+    TrayAtHospital,
 )
 from app.web.templating import templates
 
@@ -40,6 +42,7 @@ STATUS = {
     NotFound: 400,  # e.g. a bind request for an item that is not in the master
     AlreadySubmitted: 409,
     GtinConflict: 409,
+    TrayAtHospital: 409,
 }
 HANDLED = tuple(STATUS)
 
@@ -53,6 +56,9 @@ class Flow:
     kind: str  # document kind, e.g. "inbound"
     prefix: str  # URL prefix, e.g. "/inbound"
     list_label: str  # e.g. "入庫單列表"
+    # How the kind takes a scan in and submits; plain lines and submit_simple when left out.
+    add_scan: Callable | None = None  # (repos, doc, scan_result, *, reason=None) -> line
+    submit: Callable | None = None  # (repos, doc, user) -> None
 
 
 def detail_page(
@@ -98,6 +104,8 @@ def detail_page(
 def add_document_routes(router: APIRouter, flow: Flow) -> None:
     """Register detail, scan, bind, unregistered, qty, delete and submit under flow.prefix."""
     prefix, kind = flow.prefix, flow.kind
+    add_scan = flow.add_scan or documents.add_line
+    submit_doc = flow.submit or documents.submit_simple
 
     def back(doc: Document) -> RedirectResponse:
         return RedirectResponse(f"{prefix}/{doc.id}", status_code=303)
@@ -129,7 +137,7 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
             result = catalog.resolve_scan(repos, raw)
             if result.item is None:  # first time this GTIN is seen: bind it or register it as unlisted
                 return detail_page(request, repos, user, flow, doc, pending=raw)
-            documents.add_line(repos, doc, result)
+            add_scan(repos, doc, result)
         except HANDLED as e:
             return detail_page(request, repos, user, flow, doc, status_code=status_of(e), error=str(e))
         return back(doc)
@@ -146,7 +154,7 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
         repos = Repositories(session)
         doc = documents.get_document(repos, doc_id, kind)
         try:
-            documents.bind_and_add_line(repos, doc, raw, item_code, user)
+            documents.bind_and_add_line(repos, doc, raw, item_code, user, add=add_scan)
         except HANDLED as e:
             return detail_page(
                 request, repos, user, flow, doc, status_code=status_of(e), error=str(e), pending=raw
@@ -165,7 +173,7 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
         repos = Repositories(session)
         doc = documents.get_document(repos, doc_id, kind)
         try:
-            documents.add_line(repos, doc, catalog.resolve_scan(repos, raw), reason=reason)
+            add_scan(repos, doc, catalog.resolve_scan(repos, raw), reason=reason)
         except HANDLED as e:
             return detail_page(
                 request, repos, user, flow, doc, status_code=status_of(e), error=str(e), pending=raw, reason=reason
@@ -217,7 +225,7 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
         repos = Repositories(session)
         doc = documents.get_document(repos, doc_id, kind)
         try:
-            documents.submit_simple(repos, doc, user)
+            submit_doc(repos, doc, user)
         except HANDLED as e:
             return detail_page(request, repos, user, flow, doc, status_code=status_of(e), error=str(e))
         return back(doc)

@@ -41,5 +41,11 @@ def tray_content(
     return templates.TemplateResponse(
         request,
         "tray.html",
-        {"user": user, "code": code, "tray_no": inventory.clean_tray_no(tray_no), "rows": rows},
+        {
+            "user": user,
+            "code": code,
+            "tray_no": inventory.clean_tray_no(tray_no),
+            "rows": rows,
+            "kind": inventory.tray_warehouse(repos, code).kind,
+        },
     )

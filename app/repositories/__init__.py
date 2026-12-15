@@ -27,5 +27,8 @@ class Repositories:
     def commit(self) -> None:
         self.session.commit()
 
+    def rollback(self) -> None:
+        self.session.rollback()
+
 
 __all__ = ["ANY_TRAY", "AnyTray", "LotBalance", "Repositories", "TrayLocation"]

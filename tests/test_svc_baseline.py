@@ -155,7 +155,8 @@ def test_a_second_baseline_for_the_same_tray_adds_to_it(repos, user, bound_item,
 
 
 def test_tray_content_is_only_for_company_warehouses_and_sane_tray_numbers(repos, user):
-    for bad_wh in ("冠亞倉", "林口長庚", "不存在"):
+    # (hospital warehouses are served since #6: a loaned tray is there)
+    for bad_wh in ("冠亞倉", "已使用", "不存在"):
         with pytest.raises(NotFound):
             inventory.tray_content(repos, bad_wh, "S1")
     for bad_tray in ("", "  ", "a\x00b", "S" * 51):
