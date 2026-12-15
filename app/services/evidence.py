@@ -1,14 +1,17 @@
 """Learning evidence (學習證據): the activity log, feedback and the researcher's xlsx export."""
 
 import io
+import re
 from datetime import date, datetime, timedelta, timezone
 
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
-from app.models import Feedback, User
+from app.models import Feedback, User, utcnow
+from app.photos import PhotoStore, PhotoStoreError
 from app.repositories import Repositories
+from app.services import photos
 from app.services.errors import InvalidInput
 from app.textutil import has_control_chars
 
@@ -88,9 +91,59 @@ def _clean_feedback_text(text: str) -> str:
     return text
 
 
-def submit_feedback(repos: Repositories, user: User, screen: str, text: str) -> Feedback:
-    """Keep one 「這裡不符合實際」 report: which screen, what the clerk said, and who."""
-    screen, text = _clean_screen(screen), _clean_feedback_text(text)
-    entry = repos.activity.add_feedback(user.id, screen, text, None)
+MAX_LOGGED_PATH = 500
+_CONTROL_CHAR = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def log_request(repos: Repositories, user_id: int, method: str, path: str, status_code: int) -> None:
+    """Record that a logged-in user made this request: when, how, which path, and the status it got.
+
+    Nothing else about the request is kept (no query string, body, headers or cookies). Control
+    characters in the path are written as %XX so the log and the export stay clean.
+    """
+    path = _CONTROL_CHAR.sub(lambda m: f"%{ord(m.group()):02X}", path)[:MAX_LOGGED_PATH]
+    repos.activity.log(user_id, _CONTROL_CHAR.sub("", method)[:16], path, status_code)
     repos.commit()
+
+
+DUPLICATE_WINDOW = timedelta(seconds=10)
+
+
+def submit_feedback(
+    repos: Repositories,
+    user: User,
+    screen: str,
+    text: str,
+    *,
+    store: PhotoStore | None = None,
+    photo: bytes | None = None,
+) -> Feedback:
+    """Keep one 「這裡不符合實際」 report: which screen, what the clerk said, who, and an optional photo.
+
+    The photo takes the same checks as a document photo (what the bytes really are, the size cap,
+    stored through the photo store under a server-made key). The same user sending the same report
+    again within a few seconds (a double click) gets the first report back; nothing is added.
+    """
+    screen, text = _clean_screen(screen), _clean_feedback_text(text)
+    extension = None
+    if photo is not None:
+        if store is None:
+            raise InvalidInput("目前無法上傳照片")
+        extension = photos.detect_extension(photo)
+    user_id = user.id
+    earlier = repos.activity.recent_feedback(user_id, screen, text, utcnow() - DUPLICATE_WINDOW)
+    if earlier is not None:
+        return earlier
+    key = store.save(photo, extension) if extension is not None else None
+    try:
+        entry = repos.activity.add_feedback(user_id, screen, text, key)
+        repos.commit()
+    except BaseException:
+        repos.rollback()
+        if key is not None:
+            try:
+                store.delete(key)
+            except PhotoStoreError:
+                pass  # an orphan file is harmless; the original error is the one to report
+        raise
     return entry

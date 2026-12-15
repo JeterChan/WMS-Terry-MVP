@@ -115,9 +115,13 @@ def photo_views(repos: Repositories, store: PhotoStore, doc: Document) -> list[P
 
 
 def open_photo(repos: Repositories, store: PhotoStore, key: str) -> StoredPhoto:
-    """The bytes of a photo that belongs to a document; NotFound for any other key."""
+    """The bytes of a photo that belongs to a document or a feedback report; NotFound for any other key."""
     content_type = content_type_of(key)
-    if not valid_key(key) or content_type is None or repos.photos.by_key(key) is None:
+    if (
+        not valid_key(key)
+        or content_type is None
+        or (repos.photos.by_key(key) is None and not repos.activity.has_feedback_photo(key))
+    ):
         raise NotFound("找不到照片")
     data = store.read(key)
     if data is None:

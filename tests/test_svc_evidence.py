@@ -7,8 +7,19 @@ import openpyxl
 import pytest
 from sqlalchemy import text
 
-from app.services.errors import InvalidInput
-from app.services.evidence import MAX_FEEDBACK_LENGTH, export_workbook, submit_feedback
+from app.photos import LocalPhotoStore, PhotoStoreError
+from app.services import photos
+from app.services.errors import InvalidInput, NotFound, PhotoTooLarge
+from app.services.evidence import (
+    MAX_FEEDBACK_LENGTH,
+    MAX_LOGGED_PATH,
+    TAIPEI,
+    export_workbook,
+    log_request,
+    submit_feedback,
+)
+from app.services.photos import MAX_PHOTO_BYTES
+from app.textutil import has_control_chars
 
 SHEETS = [
     "movements", "documents", "document_lines", "items",
@@ -153,3 +164,103 @@ def test_export_survives_stored_control_characters(repos):
 def test_export_survives_text_over_the_cell_limit(repos):
     wb, names = item_names(repos, "字" * 40000)
     assert len(names[0]) == 32767
+
+
+def test_logged_requests_appear_in_the_export_activity_log_with_taiwan_time(repos, user):
+    log_request(repos, user.id, "POST", "/loans/3/scan", 303)
+    row = sheet_rows(load(repos), "activity_log")[0]
+    assert (row["method"], row["path"], row["status_code"], row["user_id"], row["user_id_username"]) == (
+        "POST", "/loans/3/scan", 303, user.id, "tester",
+    )
+    assert isinstance(row["at"], datetime)
+    assert abs((row["at"] - datetime.now(timezone.utc).astimezone(TAIPEI).replace(tzinfo=None)).total_seconds()) < 60
+
+
+def test_logged_path_never_holds_control_characters_and_has_a_length_limit(repos, user):
+    log_request(repos, user.id, "GET", "/a\x00b\nc\x7f", 404)
+    log_request(repos, user.id, "GET", "/" + "x" * 5000, 404)
+    paths = [r.path for r in repos.activity.list_activity()]
+    assert paths[0] == "/a%00b%0Ac%7F"
+    assert len(paths[1]) == MAX_LOGGED_PATH
+    assert all(not has_control_chars(p) for p in paths)
+
+
+# ---- feedback with a photo: the hardened photo path of #9 --------------------------------------
+
+JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF" + b"j" * 40
+
+
+@pytest.fixture
+def store(tmp_path):
+    return LocalPhotoStore(tmp_path / "photos")
+
+
+def stored(store):
+    return sorted(p.name for p in store.directory.iterdir()) if store.directory.exists() else []
+
+
+def test_feedback_can_carry_a_photo_that_is_kept_served_and_listed_in_the_export(repos, user, store):
+    entry = submit_feedback(repos, user, "/loans/1", "現場是另一種盤", store=store, photo=JPEG)
+    assert entry.photo_key is not None and stored(store) == [entry.photo_key]
+    served = photos.open_photo(repos, store, entry.photo_key)  # logged-in users can open it at /photos/<key>
+    assert (served.data, served.content_type) == (JPEG, "image/jpeg")
+    assert sheet_rows(load(repos), "feedback")[0]["photo_key"] == entry.photo_key
+
+
+@pytest.mark.parametrize("data", [b"", b"GIF89a" + b"g" * 40, b"<html>x</html>", b"MZ" + b"\x00" * 40])
+def test_a_feedback_photo_that_is_not_an_image_is_refused_and_nothing_is_kept(repos, user, store, data):
+    with pytest.raises(InvalidInput):
+        submit_feedback(repos, user, "/", "文字", store=store, photo=data)
+    assert repos.activity.list_feedback() == [] and stored(store) == []
+
+
+def test_an_oversized_feedback_photo_is_refused(repos, user, store):
+    with pytest.raises(PhotoTooLarge):
+        submit_feedback(repos, user, "/", "文字", store=store, photo=JPEG + b"x" * MAX_PHOTO_BYTES)
+    assert repos.activity.list_feedback() == [] and stored(store) == []
+
+
+def test_a_bad_text_with_a_photo_stores_nothing(repos, user, store):
+    with pytest.raises(InvalidInput):
+        submit_feedback(repos, user, "/", "", store=store, photo=JPEG)
+    assert stored(store) == []
+
+
+def test_feedback_photo_without_a_store_is_refused(repos, user):
+    with pytest.raises(InvalidInput):
+        submit_feedback(repos, user, "/", "文字", photo=JPEG)
+
+
+def test_a_failing_store_gives_a_store_error_and_no_feedback(repos, user):
+    class Broken(LocalPhotoStore):
+        def save(self, data, ext):
+            raise PhotoStoreError("照片儲存失敗")
+
+    with pytest.raises(PhotoStoreError):
+        submit_feedback(repos, user, "/", "文字", store=Broken("unused"), photo=JPEG)
+    assert repos.activity.list_feedback() == []
+
+
+def test_the_stored_photo_is_removed_when_the_report_cannot_be_saved(repos, user, store, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(repos.activity, "add_feedback", boom)
+    with pytest.raises(RuntimeError):
+        submit_feedback(repos, user, "/", "文字", store=store, photo=JPEG)
+    assert stored(store) == []
+
+
+def test_other_photo_keys_stay_unreadable_while_a_feedback_photo_is_served(repos, user, store):
+    submit_feedback(repos, user, "/", "文字", store=store, photo=JPEG)
+    with pytest.raises(NotFound):
+        photos.open_photo(repos, store, "a" * 32 + ".jpg")
+
+
+def test_the_same_report_sent_twice_in_a_moment_is_kept_once(repos, user, store):
+    first = submit_feedback(repos, user, "/loans/1", "雙擊", store=store, photo=JPEG)
+    again = submit_feedback(repos, user, "/loans/1", "雙擊", store=store, photo=JPEG)
+    assert again.id == first.id
+    assert len(repos.activity.list_feedback()) == 1 and stored(store) == [first.photo_key]
+    other = submit_feedback(repos, user, "/loans/2", "雙擊")  # another screen is another report
+    assert other.id != first.id
