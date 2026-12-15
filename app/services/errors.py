@@ -50,3 +50,11 @@ class TrayAtHospital(ValueError):
         super().__init__(f"出貨盤 {tray_no} 目前在 {hospital}")
         self.tray_no = tray_no
         self.hospital = hospital
+
+
+class ReturnExists(ValueError):
+    """A loan takes one return document only; it already has one (message is shown)."""
+
+
+class NotSubmitted(ValueError):
+    """The document is still a draft, so what it would produce (such as a replenishment list) does not exist yet."""

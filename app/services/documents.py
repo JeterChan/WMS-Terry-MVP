@@ -25,6 +25,7 @@ ROUTES = {
     "inbound": ("supplier", "company"),
     "baseline": ("opening", "company"),
     "loan": ("company", "hospital"),
+    "return": ("hospital", "company"),
 }
 
 # Kinds that move loose stock only: they must never carry a tray number.
@@ -61,7 +62,7 @@ def create_document(
 ) -> Document:
     if kind not in PREFIX:
         raise InvalidInput(f"未知的單據類型 {kind}")
-    if kind in ("baseline", "loan"):
+    if kind in ("baseline", "loan", "return"):
         tray_no = inventory.clean_tray_no(tray_no)
     elif kind in NO_TRAY_KINDS and tray_no is not None:
         raise InvalidInput("此單據類型不使用出貨盤編號")

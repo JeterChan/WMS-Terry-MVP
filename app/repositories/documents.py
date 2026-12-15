@@ -67,6 +67,12 @@ class DocumentRepo:
         )
         return list(self.session.scalars(stmt))
 
+    def return_for(self, loan_id: int) -> Document | None:
+        """The return document of this loan (draft or submitted), if one was created."""
+        return self.session.scalars(
+            select(Document).where(Document.kind == "return", Document.loan_id == loan_id).limit(1)
+        ).first()
+
     def last_submitted_loan(self, from_wh: str, tray_no: str) -> Document | None:
         """The loan of this tray out of this warehouse that was submitted most recently."""
         return self.session.scalars(
