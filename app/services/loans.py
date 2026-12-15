@@ -87,6 +87,16 @@ def _refuse_if_held_elsewhere(repos: Repositories, loan: Document, item_code: st
             raise WrongSourceWarehouse(loan.from_wh, other.code)
 
 
+def _clean_source_tray(loan: Document, source_tray: str | None) -> str | None:
+    """The 出貨盤 a piece is borrowed from: blank means loose stock; it cannot be the loan's own tray."""
+    if source_tray is None or not source_tray.strip():
+        return None
+    source_tray = inventory.clean_tray_no(source_tray)
+    if source_tray == loan.tray_no:
+        raise InvalidInput("來源出貨盤不能是這張借出單的出貨盤")
+    return source_tray
+
+
 def taipei_today() -> date:
     """Today's date on a Taiwan wall calendar (no daylight saving time)."""
     return datetime.now(timezone(timedelta(hours=8))).date()
@@ -99,15 +109,18 @@ def add_loan_scan(
     *,
     reason: str | None = None,
     expiry_reason: str | None = None,
+    source_tray: str | None = None,
     today: date | None = None,
 ) -> DocumentLine:
     """Take one scanned piece into a loan.
 
     A piece expiring within a year is only taken with an `expiry_reason`, which stays on the line.
     A piece of a prefilled item+lot that is not fully confirmed yet only raises that line's
-    confirmed count; anything else becomes a new line taken from loose stock.
+    confirmed count; anything else becomes a new line taken from loose stock, or, with a
+    `source_tray`, from that other 出貨盤 of the same company warehouse (cross-tray borrowing).
     """
     _require_draft(loan)
+    source_tray = _clean_source_tray(loan, source_tray)
     expiry_reason = documents.clean_reason(expiry_reason)
     if expiry_warning(scan.data.exp_date, today or taipei_today()):
         if expiry_reason is None:
@@ -116,15 +129,22 @@ def add_loan_scan(
         expiry_reason = None
     item_code = documents.scan_item(repos, scan, reason).code
     documents.lock_draft(repos, loan)  # a confirmation counts only while the loan is a draft
-    for line in loan.lines:
-        if line.source == "prefill" and not line.removed and (line.item_code, line.lot) == (item_code, scan.data.lot):
-            if repos.documents.confirm_one(line):
+    if source_tray is None:  # a borrowed piece is always an addition, never a confirmation
+        for line in loan.lines:
+            if (
+                line.source == "prefill"
+                and not line.removed
+                and (line.item_code, line.lot) == (item_code, scan.data.lot)
+                and repos.documents.confirm_one(line)
+            ):
                 if expiry_reason is not None:
                     line.expiry_reason = expiry_reason
                 repos.commit()
                 return line
     _refuse_if_held_elsewhere(repos, loan, item_code, scan.data.lot)
-    return documents.add_line(repos, loan, scan, reason=reason, expiry_reason=expiry_reason)
+    return documents.add_line(
+        repos, loan, scan, reason=reason, expiry_reason=expiry_reason, source_tray=source_tray
+    )
 
 
 def remove_line(repos: Repositories, line: DocumentLine, reason: str | None) -> None:

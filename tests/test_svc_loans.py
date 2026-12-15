@@ -536,3 +536,74 @@ def test_only_loan_lines_can_be_removed(repos, user, bound_item, scan):
     line = documents.add_line(repos, base, scan("L1"))
     with pytest.raises(InvalidInput):
         loans.remove_line(repos, line, "破損")
+
+
+@pytest.fixture
+def two_trays(repos, user, bound_item, scan):
+    """S1 holds L1 x2, S2 holds L1 x1 and L5 x1, both in 冠亞暫存倉."""
+    put_in_tray(repos, user, scan, ["L1", "L1"], tray_no="S1")
+    put_in_tray(repos, user, scan, ["L1", "L5"], tray_no="S2")
+
+
+def test_a_piece_borrowed_from_another_tray_leaves_that_tray_on_submit(repos, user, two_trays, scan):
+    loan = start(repos, user)
+    line = loans.add_loan_scan(repos, loan, scan("L5"), source_tray="S2")
+    assert (line.source, line.source_tray, line.lot) == ("scan", "S2", "L5")
+    assert tray(repos, COMPANY, "S2") == {("A1", "L1"): 1, ("A1", "L5"): 1}  # nothing moves before submit
+    loans.submit_loan(repos, loan, user)
+    assert tray(repos, "林口長庚", "S1") == {("A1", "L1"): 2, ("A1", "L5"): 1}
+    assert tray(repos, COMPANY, "S2") == {("A1", "L1"): 1}
+    assert loose(repos) == {}
+
+
+def test_a_borrowed_piece_never_confirms_a_prefilled_line_of_the_same_lot(repos, user, two_trays, scan):
+    loan = start(repos, user)
+    line = loans.add_loan_scan(repos, loan, scan("L1"), source_tray="S2")
+    assert (line.source, line.source_tray) == ("scan", "S2")
+    assert [(l.source, l.confirmed_qty) for l in loan.lines] == [("prefill", 0), ("scan", 0)]
+    loans.submit_loan(repos, loan, user)
+    assert tray(repos, "林口長庚", "S1") == {("A1", "L1"): 3}
+    assert tray(repos, COMPANY, "S2") == {("A1", "L5"): 1}
+
+
+def test_the_source_tray_is_written_in_its_canonical_form_and_blank_means_loose_stock(repos, user, two_trays, scan):
+    stock_loose(repos, user, scan, ["L7", "L8"])
+    loan = start(repos, user)
+    assert loans.add_loan_scan(repos, loan, scan("L5"), source_tray=" Ｓ２ ").source_tray == "S2"
+    assert loans.add_loan_scan(repos, loan, scan("L7"), source_tray="   ").source_tray is None
+    assert loans.add_loan_scan(repos, loan, scan("L8"), source_tray=None).source_tray is None
+
+
+@pytest.mark.parametrize("bad", ["S1", " Ｓ１", "a\x00b", "a\tb", "S" * 51, "​", "a b"])
+def test_a_source_tray_must_be_another_valid_tray_number(repos, user, two_trays, scan, bad):
+    loan = start(repos, user)
+    with pytest.raises(InvalidInput):
+        loans.add_loan_scan(repos, loan, scan("L5"), source_tray=bad)
+    assert [l.source for l in loan.lines] == ["prefill"]
+
+
+def test_borrowing_from_a_tray_that_does_not_hold_the_lot_is_allowed_and_shows_as_a_negative(repos, user, two_trays, scan):
+    loan = start(repos, user)
+    loans.add_loan_scan(repos, loan, scan("L6"), source_tray="S2")
+    loans.submit_loan(repos, loan, user)
+    assert tray(repos, COMPANY, "S2")[("A1", "L6")] == -1
+
+
+def test_the_borrowing_rules_still_apply_to_a_borrowed_piece(repos, user, two_trays, scan):
+    stock_loose(repos, user, scan, ["L9"], company="天誠倉")
+    loan = start(repos, user)
+    with pytest.raises(WrongSourceWarehouse):
+        loans.add_loan_scan(repos, loan, scan("L9"), source_tray="S2")
+    with pytest.raises(ExpiryReasonRequired):
+        loans.add_loan_scan(repos, loan, scan("L5", exp="270601"), source_tray="S2", today=TODAY)
+    assert [l.source for l in loan.lines] == ["prefill"]
+
+
+def test_the_borrowed_quantity_can_be_changed_and_the_line_deleted_like_any_added_line(repos, user, two_trays, scan):
+    loan = start(repos, user)
+    keep = loans.add_loan_scan(repos, loan, scan("L5"), source_tray="S2")
+    drop = loans.add_loan_scan(repos, loan, scan("L1"), source_tray="S2")
+    documents.set_qty(repos, keep, 1)
+    documents.delete_line(repos, drop)
+    loans.submit_loan(repos, loan, user)
+    assert tray(repos, COMPANY, "S2") == {("A1", "L1"): 1}
