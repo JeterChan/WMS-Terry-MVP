@@ -69,3 +69,11 @@ def check_qty(qty: int) -> int:
     if not isinstance(qty, int) or isinstance(qty, bool) or not 1 <= qty <= MAX_QTY:
         raise InvalidInput(f"數量必須是 1 到 {MAX_QTY:,} 的整數")
     return qty
+
+
+def parse_qty(text: str) -> int:
+    """A quantity typed into a form: ASCII digits only, then the same range check as check_qty."""
+    text = text.strip()
+    if not (text.isascii() and text.isdigit() and len(text) <= 9):
+        raise InvalidInput(f"數量必須是 1 到 {MAX_QTY:,} 的整數")
+    return check_qty(int(text))

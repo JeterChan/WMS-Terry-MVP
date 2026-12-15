@@ -64,6 +64,11 @@ def create_document(
     return doc
 
 
+def create_inbound(repos: Repositories, supplier: str, company: str | None, user: User) -> Document:
+    """New inbound document; the company warehouse defaults to the supplier's paired one."""
+    return create_document(repos, "inbound", supplier, company or paired_company(repos, supplier), user)
+
+
 def get_document(repos: Repositories, document_id: int, kind: str) -> Document:
     doc = repos.documents.get(document_id)
     if doc is None or doc.kind != kind:

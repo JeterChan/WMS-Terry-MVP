@@ -205,3 +205,22 @@ def test_documents_are_found_by_id_and_kind_and_lines_by_their_document(repos, u
     with pytest.raises(NotFound):
         documents.get_line(repos, other, line.id)
     assert documents.get_line(repos, doc, line.id) is line
+
+
+@pytest.mark.parametrize("text, expected", [("3", 3), (" 12 ", 12), ("1000000", 1_000_000)])
+def test_quantity_text_from_a_form_is_parsed(text, expected):
+    assert inventory.parse_qty(text) == expected
+
+
+@pytest.mark.parametrize("bad", ["", "abc", "0", "-1", "1.5", "1_0", "+5", "１２", "1e3", "1000001", "9" * 40])
+def test_quantity_text_that_is_not_a_positive_whole_number_is_refused(bad):
+    with pytest.raises(InvalidInput):
+        inventory.parse_qty(bad)
+
+
+def test_create_inbound_defaults_to_the_paired_company_warehouse(repos, user):
+    paired = documents.create_inbound(repos, "天誠倉", None, user)
+    assert paired.to_wh == "天誠寄存倉" and not paired.pairing_overridden
+    assert documents.create_inbound(repos, "天誠倉", "", user).to_wh == "天誠寄存倉"
+    changed = documents.create_inbound(repos, "天誠倉", "冠亞暫存倉", user)
+    assert changed.to_wh == "冠亞暫存倉" and changed.pairing_overridden
