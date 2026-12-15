@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from app.repositories.documents import DocumentRepo
 from app.repositories.gtins import GtinRepo
 from app.repositories.items import ItemRepo
+from app.repositories.photos import PhotoRepo
 from app.repositories.movements import ANY_TRAY, AnyTray, LotBalance, MovementRepo, TrayLocation
 from app.repositories.users import UserRepo
 from app.repositories.warehouses import WarehouseRepo
@@ -23,6 +24,7 @@ class Repositories:
         self.warehouses = WarehouseRepo(session)
         self.documents = DocumentRepo(session)
         self.movements = MovementRepo(session)
+        self.photos = PhotoRepo(session)
 
     def commit(self) -> None:
         self.session.commit()
