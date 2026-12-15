@@ -3,7 +3,7 @@
 {% block content %}
 {% set base = flow.prefix ~ "/" ~ doc.id %}
 <h1>{{ doc.number }}　{{ "已送出" if doc.status == "submitted" else "草稿" }}</h1>
-{% if doc.kind == "baseline" %}
+{% if doc.kind in ("baseline", "loan") %}
 <p>{{ doc.from_wh }} → {{ doc.to_wh }}・出貨盤 {{ doc.tray_no }}</p>
 {% else %}
 <p>{{ doc.from_wh }} → {{ doc.to_wh }}</p>
@@ -18,35 +18,46 @@
   {% if pending_scan %}{% include "_bind.html" %}{% endif %}
 {% endif %}
 
-<h2>掃描行</h2>
+<h2>{{ "出貨內容" if doc.kind == "loan" else "掃描行" }}</h2>
+{% if doc.kind == "loan" and doc.status == "draft" %}
+<p>已帶入出貨盤目前的內容；只要掃這次補進盤裡的材料。重掃已帶入的材料只會增加「已確認」，不會多加一件。</p>
+{% endif %}
 {% if doc.lines %}
 <table>
-  <thead><tr><th>品項編碼</th><th>品項名稱</th><th>批號</th><th>製造日期</th><th>效期</th><th>數量</th><th>原因</th>{% if doc.status == "draft" %}<th></th>{% endif %}</tr></thead>
+  <thead><tr><th>品項編碼</th><th>品項名稱</th><th>批號</th><th>製造日期</th><th>效期</th><th>數量</th>{% if doc.kind == "loan" %}<th>來源</th><th>已確認</th>{% endif %}<th>原因</th>{% if doc.status == "draft" %}<th></th>{% endif %}</tr></thead>
   <tbody>
     {% for line in doc.lines %}
     <tr>
       <td>{{ line.item_code }}</td><td>{{ line.item.name }}</td><td>{{ line.lot or "" }}</td>
       <td>{{ line.mfg_date or "" }}</td><td>{{ line.exp_date or "" }}</td>
-      {% if doc.status == "draft" %}
+      {% if doc.status == "draft" and line.source != "prefill" %}
       <td>
         <form method="post" action="{{ base }}/lines/{{ line.id }}/qty">
           <input name="qty" value="{{ line.qty }}" size="5" inputmode="numeric" required>
           <button type="submit">改數量</button>
         </form>
       </td>
-      <td>{{ line.reason or "" }}</td>
-      <td>
-        <form method="post" action="{{ base }}/lines/{{ line.id }}/delete"><button type="submit">刪除</button></form>
-      </td>
       {% else %}
-      <td>{{ line.qty }}</td><td>{{ line.reason or "" }}</td>
+      <td>{{ line.qty }}</td>
+      {% endif %}
+      {% if doc.kind == "loan" %}
+      <td>{{ "帶入" if line.source == "prefill" else "補入" }}</td>
+      <td>{% if line.source == "prefill" %}{{ line.confirmed_qty }} / {{ line.qty }}{% endif %}</td>
+      {% endif %}
+      <td>{{ line.reason or "" }}</td>
+      {% if doc.status == "draft" %}
+      <td>
+        {% if line.source != "prefill" %}
+        <form method="post" action="{{ base }}/lines/{{ line.id }}/delete"><button type="submit">刪除</button></form>
+        {% endif %}
+      </td>
       {% endif %}
     </tr>
     {% endfor %}
   </tbody>
 </table>
 {% else %}
-<p>尚未掃描任何材料。</p>
+<p>{{ "出貨盤目前沒有內容，請掃描要出貨的材料。" if doc.kind == "loan" else "尚未掃描任何材料。" }}</p>
 {% endif %}
 
 {% if doc.status == "draft" %}
@@ -54,6 +65,8 @@
 {% else %}
 {% if doc.kind == "baseline" %}
 <p>已送出，不能再修改。<a href="{{ doc.tray_no | tray_url(doc.to_wh) }}">查看出貨盤 {{ doc.tray_no }} 內容</a></p>
+{% elif doc.kind == "loan" %}
+<p>已送出，不能再修改。<a href="{{ doc.tray_no | tray_url(doc.to_wh) }}">查看 {{ doc.to_wh }} 的出貨盤 {{ doc.tray_no }} 內容</a>　<a href="{{ doc.tray_no | tray_url(doc.from_wh) }}">查看 {{ doc.from_wh }} 的出貨盤 {{ doc.tray_no }}</a></p>
 {% else %}
 <p>已送出，不能再修改。<a href="/warehouses/{{ doc.to_wh | urlencode }}">查看 {{ doc.to_wh }} 庫存</a></p>
 {% endif %}

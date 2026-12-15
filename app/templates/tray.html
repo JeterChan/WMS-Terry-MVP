@@ -3,7 +3,7 @@
 {% block content %}
 <h1>出貨盤 {{ tray_no }}</h1>
 <p>{{ code }}（只列這個出貨盤內的材料，不含散貨）</p>
-<p><a href="/trays">所有出貨盤</a>　<a href="/warehouses/{{ code | urlencode }}">{{ code }} 庫存</a></p>
+<p><a href="/trays">所有出貨盤</a>{% if kind == "company" %}　<a href="/warehouses/{{ code | urlencode }}">{{ code }} 庫存</a>{% endif %}</p>
 {% if rows %}
 <table>
   <thead><tr><th>品項編碼</th><th>品項名稱</th><th>批號</th><th>製造日期</th><th>效期</th><th>數量</th></tr></thead>
