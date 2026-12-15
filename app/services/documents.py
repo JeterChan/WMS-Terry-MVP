@@ -2,6 +2,7 @@
 
 from app.models import Document, DocumentLine, User, utcnow
 from app.repositories import Repositories
+from app.seed import OPENING
 from app.textutil import has_control_chars
 from app.services import inventory
 from app.services import catalog
@@ -19,7 +20,10 @@ PREFIX = {"inbound": "IN", "baseline": "BASE", "exchange_out": "EXC", "loan": "O
 
 # Which kinds of warehouse each document kind moves between: (from kind, to kind).
 # Later document kinds add their own entry here.
-ROUTES = {"inbound": ("supplier", "company")}
+ROUTES = {"inbound": ("supplier", "company"), "baseline": ("opening", "company")}
+
+# Kinds that move loose stock only: they must never carry a tray number.
+NO_TRAY_KINDS = ("inbound", "exchange_out")
 
 MAX_REASON_LENGTH = 500
 
@@ -44,6 +48,10 @@ def create_document(
 ) -> Document:
     if kind not in PREFIX:
         raise InvalidInput(f"未知的單據類型 {kind}")
+    if kind == "baseline":
+        tray_no = inventory.clean_tray_no(tray_no)
+    elif kind in NO_TRAY_KINDS and tray_no is not None:
+        raise InvalidInput("此單據類型不使用出貨盤編號")
     if kind in ROUTES:
         for code, expected in zip((from_wh, to_wh), ROUTES[kind]):
             warehouse = None if has_control_chars(code) else repos.warehouses.get(code)
@@ -71,6 +79,11 @@ def create_document(
 def create_inbound(repos: Repositories, supplier: str, company: str | None, user: User) -> Document:
     """New inbound document; the company warehouse defaults to the supplier's paired one."""
     return create_document(repos, "inbound", supplier, company or paired_company(repos, supplier), user)
+
+
+def create_baseline(repos: Repositories, company: str, tray_no: str, user: User) -> Document:
+    """New 期初 document: the lots scanned into it start the 出貨盤 `tray_no` in a company warehouse."""
+    return create_document(repos, "baseline", OPENING, company, user, tray_no=tray_no)
 
 
 def get_document(repos: Repositories, document_id: int, kind: str) -> Document:
@@ -163,8 +176,12 @@ def delete_line(repos: Repositories, line: DocumentLine) -> None:
 
 
 def submit_simple(repos: Repositories, doc: Document, user: User) -> None:
-    """Submit an inbound document: lock it and move every line from the supplier to the company warehouse."""
-    if doc.kind != "inbound":
+    """Submit an inbound or baseline document: lock it and move every line to its destination.
+
+    Inbound goes from the supplier warehouse into the company warehouse (loose stock); baseline
+    goes from 期初 into the company warehouse's 出貨盤.
+    """
+    if doc.kind not in ("inbound", "baseline"):
         raise InvalidInput(f"不支援送出 {doc.kind} 單據")
     _require_draft(doc)
     if not doc.lines:
@@ -182,7 +199,7 @@ def submit_simple(repos: Repositories, doc: Document, user: User) -> None:
                 line.exp_date,
                 line.qty,
                 (doc.from_wh, None),
-                (doc.to_wh, None),
+                (doc.to_wh, doc.tray_no),
             )
             for line in doc.lines
         ],

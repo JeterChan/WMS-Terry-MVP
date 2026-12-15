@@ -1,16 +1,18 @@
 """The movement ledger: write movements, derive what any location currently holds."""
 
+import unicodedata
 from dataclasses import dataclass
 from datetime import date
 
 from app.models import Document, Movement, User, Warehouse
-from app.repositories import ANY_TRAY, AnyTray, LotBalance, Repositories
+from app.repositories import ANY_TRAY, AnyTray, LotBalance, Repositories, TrayLocation
 from app.services.errors import InvalidInput, NotFound
 from app.textutil import has_control_chars
 
 Location = tuple[str, str | None]  # (warehouse code, tray number or None)
 
 MAX_QTY = 1_000_000
+MAX_TRAY_NO_LENGTH = 50
 
 
 @dataclass
@@ -64,6 +66,46 @@ def company_warehouse_content(repos: Repositories, code: str) -> list[LotBalance
     if warehouse is None or warehouse.kind != "company":
         raise NotFound(f"找不到公司倉庫 {code}")
     return content(repos, code)
+
+
+def trays(repos: Repositories, tray_no: str | None = None) -> list[TrayLocation]:
+    """Which 出貨盤 exist and where each one is now; with `tray_no`, only where that tray is."""
+    if tray_no is not None:
+        try:
+            tray_no = clean_tray_no(tray_no)
+        except InvalidInput:
+            return []
+    return repos.movements.trays(tray_no)
+
+
+_INVISIBLE = dict.fromkeys(map(ord, "\u200b\u200c\u200d\ufeff"))  # zero-width characters, removed
+_LINE_SEPARATORS = ("\u2028", "\u2029")
+
+
+def clean_tray_no(text: str | None) -> str:
+    """A 出貨盤編號 typed by hand, in its one canonical form.
+
+    Unicode NFKC (full-width letters become ASCII), zero-width characters removed, trimmed;
+    then it must be non-empty, bounded, and free of control characters and line separators.
+    """
+    tray_no = unicodedata.normalize("NFKC", text or "").translate(_INVISIBLE).strip()
+    if not tray_no:
+        raise InvalidInput("請輸入出貨盤編號")
+    if has_control_chars(tray_no) or any(c in tray_no for c in _LINE_SEPARATORS):
+        raise InvalidInput("出貨盤編號不可包含控制字元")
+    if len(tray_no) > MAX_TRAY_NO_LENGTH:
+        raise InvalidInput(f"出貨盤編號不可超過 {MAX_TRAY_NO_LENGTH} 字")
+    return tray_no
+
+
+def tray_content(repos: Repositories, warehouse: str, tray_no: str) -> list[LotBalance]:
+    """What one 出貨盤 holds in a company warehouse, per item and lot; loose stock is not mixed in."""
+    company_warehouse_content(repos, warehouse)  # NotFound unless it is a company warehouse
+    try:
+        tray_no = clean_tray_no(tray_no)
+    except InvalidInput:
+        raise NotFound("找不到出貨盤") from None
+    return content(repos, warehouse, tray_no)
 
 
 def check_qty(qty: int) -> int:

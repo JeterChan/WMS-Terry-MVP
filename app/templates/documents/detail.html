@@ -1,10 +1,14 @@
 {% extends "base.html" %}
 {% block title %}{{ doc.number }} - 批號追蹤 PoC{% endblock %}
 {% block content %}
-{% set base = "/inbound/" ~ doc.id %}
+{% set base = flow.prefix ~ "/" ~ doc.id %}
 <h1>{{ doc.number }}　{{ "已送出" if doc.status == "submitted" else "草稿" }}</h1>
+{% if doc.kind == "baseline" %}
+<p>{{ doc.from_wh }} → {{ doc.to_wh }}・出貨盤 {{ doc.tray_no }}</p>
+{% else %}
 <p>{{ doc.from_wh }} → {{ doc.to_wh }}</p>
-{% if doc.pairing_overridden %}
+{% endif %}
+{% if doc.kind == "inbound" and doc.pairing_overridden %}
 <p class="error">提醒：入庫的公司倉庫「{{ doc.to_wh }}」與原廠倉「{{ doc.from_wh }}」配對的倉庫不同（配對倉庫是「{{ paired }}」），已記錄在單據上。</p>
 {% endif %}
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
@@ -48,7 +52,11 @@
 {% if doc.status == "draft" %}
 <form method="post" action="{{ base }}/submit"><p><button type="submit">送出</button></p></form>
 {% else %}
+{% if doc.kind == "baseline" %}
+<p>已送出，不能再修改。<a href="{{ doc.tray_no | tray_url(doc.to_wh) }}">查看出貨盤 {{ doc.tray_no }} 內容</a></p>
+{% else %}
 <p>已送出，不能再修改。<a href="/warehouses/{{ doc.to_wh | urlencode }}">查看 {{ doc.to_wh }} 庫存</a></p>
 {% endif %}
-<p><a href="/inbound">回入庫單列表</a></p>
+{% endif %}
+<p><a href="{{ flow.prefix }}">回{{ flow.list_label }}</a></p>
 {% endblock %}

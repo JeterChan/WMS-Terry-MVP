@@ -658,8 +658,8 @@ def test_an_empty_document_stays_a_draft(repos, user):
     assert doc.status == "draft" and doc.submitted_at is None
 
 
-def test_only_inbound_documents_can_be_submitted_with_submit_simple(repos, user):
-    doc = documents.create_document(repos, "baseline", "期初", "冠亞暫存倉", user)
+def test_only_inbound_and_baseline_documents_can_be_submitted_with_submit_simple(repos, user):
+    doc = documents.create_document(repos, "exchange_out", "冠亞暫存倉", "冠亞倉", user)
     with pytest.raises(InvalidInput):
         documents.submit_simple(repos, doc, user)
 
@@ -813,7 +813,7 @@ def test_movement_repository_offers_no_way_to_change_or_remove_movements():
         for n, _ in inspect.getmembers(MovementRepo, inspect.isfunction)
         if not n.startswith("_")
     }
-    assert public == {"add_many", "get", "sums"}
+    assert public == {"add_many", "get", "sums", "trays"}  # trays: read-only query added by ticket #5
     for banned in (
         "update",
         "delete",
@@ -940,7 +940,7 @@ def test_services_never_import_sqlalchemy_or_reach_the_session(name):
 
 
 def test_public_service_operations_take_repos_first():
-    pure = {"parse_ec_report", "parse_qty", "check_qty"}
+    pure = {"parse_ec_report", "parse_qty", "check_qty", "clean_tray_no"}
     for module in (documents, inventory, catalog):
         for name, fn in inspect.getmembers(module, inspect.isfunction):
             if fn.__module__ != module.__name__ or name.startswith("_") or name in pure:
@@ -949,7 +949,10 @@ def test_public_service_operations_take_repos_first():
             assert first.name == "repos", f"{module.__name__}.{name}"
 
 
-@pytest.mark.parametrize("name", ["inbound_routes", "warehouse_routes"])
+@pytest.mark.parametrize(
+    "name",
+    ["inbound_routes", "warehouse_routes", "baseline_routes", "document_flow", "tray_routes"],
+)
 def test_pages_only_call_services(name):
     path = APP / "web" / f"{name}.py"
     tree = ast.parse(path.read_text())
