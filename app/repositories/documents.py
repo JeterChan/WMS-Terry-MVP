@@ -82,6 +82,7 @@ class DocumentRepo:
             .where(
                 DocumentLine.id == line.id,
                 DocumentLine.confirmed_qty < DocumentLine.qty,
+                DocumentLine.removed.is_(False),
                 DocumentLine.document_id.in_(draft),
             )
             .values(confirmed_qty=DocumentLine.confirmed_qty + 1)

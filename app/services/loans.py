@@ -117,7 +117,7 @@ def add_loan_scan(
     item_code = documents.scan_item(repos, scan, reason).code
     documents.lock_draft(repos, loan)  # a confirmation counts only while the loan is a draft
     for line in loan.lines:
-        if line.source == "prefill" and (line.item_code, line.lot) == (item_code, scan.data.lot):
+        if line.source == "prefill" and not line.removed and (line.item_code, line.lot) == (item_code, scan.data.lot):
             if repos.documents.confirm_one(line):
                 if expiry_reason is not None:
                     line.expiry_reason = expiry_reason
@@ -125,6 +125,28 @@ def add_loan_scan(
                 return line
     _refuse_if_held_elsewhere(repos, loan, item_code, scan.data.lot)
     return documents.add_line(repos, loan, scan, reason=reason, expiry_reason=expiry_reason)
+
+
+def remove_line(repos: Repositories, line: DocumentLine, reason: str | None) -> None:
+    """「移出此件」: a prefilled line stays out of the shipment; on submit it goes to loose stock.
+
+    The reason must be one of REMOVE_REASONS and stays on the line.
+    """
+    loan = line.document
+    if loan.kind != "loan":
+        raise InvalidInput("只有借出單的行可以移出")
+    _require_draft(loan)
+    if reason not in REMOVE_REASONS:
+        raise InvalidInput("請選擇移出原因：" + "、".join(REMOVE_REASONS))
+    if line.source != "prefill":
+        raise InvalidInput("只有帶入行可以移出")
+    fresh = documents.lock_line(repos, line)  # AlreadySubmitted / NotFound when it changed meanwhile
+    if fresh.removed:
+        repos.rollback()
+        raise InvalidInput("這一行已經移出")
+    fresh.removed = True
+    fresh.reason = reason
+    repos.commit()
 
 
 def submit_loan(repos: Repositories, loan: Document, user: User) -> None:
@@ -140,6 +162,8 @@ def submit_loan(repos: Repositories, loan: Document, user: User) -> None:
         documents.lock_draft(repos, loan)
         if not loan.lines:
             raise EmptyDocument("單據沒有任何行，不能送出")
+        if all(line.removed for line in loan.lines):
+            raise EmptyDocument("單據沒有任何要出貨的行，不能送出")
         _refuse_if_at_hospital(repos, loan.tray_no)
         if not repos.documents.mark_submitted(loan, utcnow()):
             raise AlreadySubmitted("單據已送出")
@@ -157,7 +181,7 @@ def submit_loan(repos: Repositories, loan: Document, user: User) -> None:
                 line.exp_date,
                 line.qty,
                 (loan.from_wh, loan.tray_no if line.source == "prefill" else line.source_tray),
-                (loan.to_wh, loan.tray_no),
+                (loan.from_wh, None) if line.removed else (loan.to_wh, loan.tray_no),
             )
             for line in loan.lines
         ],

@@ -448,3 +448,91 @@ def test_the_wrong_source_check_follows_the_loans_own_source_warehouse(repos, us
         loans.add_loan_scan(repos, loan, scan("L8"))
     assert str(e.value).startswith("此材料不在 天誠寄存倉")
 
+
+
+def test_the_remove_reasons_are_the_four_from_the_spec():
+    assert loans.REMOVE_REASONS == ("效期換貨", "破損", "挪到其他出貨盤", "其他")
+
+
+@pytest.mark.parametrize("why", ["效期換貨", "破損", "挪到其他出貨盤", "其他"])
+def test_a_removed_prefilled_line_stays_in_the_company_warehouse_as_loose_stock(repos, user, bound_item, scan, why):
+    put_in_tray(repos, user, scan, ["L1", "L1", "L2"])
+    loan = start(repos, user)
+    l1 = next(l for l in loan.lines if l.lot == "L1")
+    loans.remove_line(repos, l1, why)
+    assert (l1.removed, l1.reason) == (True, why)
+    assert tray(repos, COMPANY, "S1") == {("A1", "L1"): 2, ("A1", "L2"): 1}  # nothing moves before submit
+    loans.submit_loan(repos, loan, user)
+    assert tray(repos, "林口長庚", "S1") == {("A1", "L2"): 1}
+    assert tray(repos, COMPANY, "S1") == {}
+    assert loose(repos) == {("A1", "L1"): 2}
+
+
+@pytest.mark.parametrize("bad", ["", "  ", "壞掉", "破損 ", "其他。", None, "a\x00b", "效期換貨\n"])
+def test_a_remove_reason_must_be_one_of_the_four(repos, user, bound_item, scan, bad):
+    put_in_tray(repos, user, scan, ["L1", "L2"])
+    loan = start(repos, user)
+    with pytest.raises(InvalidInput):
+        loans.remove_line(repos, loan.lines[0], bad)
+    assert [(l.removed, l.reason) for l in loan.lines] == [(False, None), (False, None)]
+
+
+def test_only_prefilled_lines_can_be_removed(repos, user, tray_s1, scan):
+    loan = start(repos, user)
+    added = loans.add_loan_scan(repos, loan, scan("L3"))
+    with pytest.raises(InvalidInput):
+        loans.remove_line(repos, added, "破損")
+    assert added.removed is False
+
+
+def test_a_line_cannot_be_removed_twice(repos, user, tray_s1):
+    loan = start(repos, user)
+    loans.remove_line(repos, loan.lines[0], "破損")
+    with pytest.raises(InvalidInput):
+        loans.remove_line(repos, loan.lines[0], "其他")
+    assert loan.lines[0].reason == "破損"
+
+
+def test_a_removed_line_is_not_confirmed_by_a_rescan_the_piece_is_added_instead(repos, user, tray_s1, scan):
+    stock_loose(repos, user, scan, ["L1"])
+    loan = start(repos, user)
+    loans.remove_line(repos, loan.lines[0], "破損")
+    added = loans.add_loan_scan(repos, loan, scan("L1"))
+    assert (added.source, loan.lines[0].confirmed_qty) == ("scan", 0)
+    loans.submit_loan(repos, loan, user)
+    assert tray(repos, "林口長庚", "S1") == {("A1", "L1"): 1}
+    assert loose(repos) == {("A1", "L1"): 2}
+
+
+def test_a_line_removed_after_it_was_confirmed_is_not_shipped(repos, user, bound_item, scan):
+    put_in_tray(repos, user, scan, ["L1", "L2"])
+    loan = start(repos, user)
+    loans.add_loan_scan(repos, loan, scan("L1"))
+    loans.remove_line(repos, loan.lines[0], "效期換貨")
+    loans.submit_loan(repos, loan, user)
+    assert tray(repos, "林口長庚", "S1") == {("A1", "L2"): 1}
+    assert loose(repos) == {("A1", "L1"): 1}
+
+
+def test_a_loan_with_every_line_removed_ships_nothing_and_cannot_be_submitted(repos, user, tray_s1):
+    loan = start(repos, user)
+    loans.remove_line(repos, loan.lines[0], "其他")
+    with pytest.raises(EmptyDocument):
+        loans.submit_loan(repos, loan, user)
+    assert loan.status == "draft"
+    assert tray(repos, COMPANY, "S1") == {("A1", "L1"): 2}
+
+
+def test_a_submitted_loan_cannot_have_lines_removed(repos, user, tray_s1):
+    loan = start(repos, user)
+    loans.submit_loan(repos, loan, user)
+    with pytest.raises(AlreadySubmitted):
+        loans.remove_line(repos, loan.lines[0], "破損")
+    assert loan.lines[0].removed is False
+
+
+def test_only_loan_lines_can_be_removed(repos, user, bound_item, scan):
+    base = documents.create_baseline(repos, COMPANY, "S1", user)
+    line = documents.add_line(repos, base, scan("L1"))
+    with pytest.raises(InvalidInput):
+        loans.remove_line(repos, line, "破損")
