@@ -50,6 +50,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     prod = settings.env == "prod"
     if prod and (settings.secret_key == "dev" or len(settings.secret_key) < 32):
         raise RuntimeError("In prod, SECRET_KEY must be set to a random value of at least 32 characters")
+    if prod and settings.photo_backend == "local":
+        raise RuntimeError("In prod, PHOTO_BACKEND must be supabase (the local disk does not survive a deploy)")
     app = FastAPI(title="批號追蹤 PoC")
     app.state.photo_store = get_photo_store(settings)
     app.middleware("http")(check_origin)

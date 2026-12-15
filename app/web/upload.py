@@ -30,6 +30,10 @@ class _Collector:
         self._headers: dict[bytes, bytes] = {}
         self._name = b""
         self._value = b""
+        self.ended = False  # the closing `--boundary--` was seen: the body is complete
+
+    def on_end(self) -> None:
+        self.ended = True
 
     def on_part_begin(self) -> None:
         self._headers, self._name, self._value, self.current = {}, b"", b"", None
@@ -89,6 +93,7 @@ async def read_photo_files(
                 "on_headers_finished": collector.on_headers_finished,
                 "on_part_data": collector.on_part_data,
                 "on_part_end": collector.on_part_end,
+                "on_end": collector.on_end,
             },
         )
         received = 0
@@ -98,6 +103,8 @@ async def read_photo_files(
                 raise PhotoTooLarge("上傳內容過大")
             parser.write(chunk)
         parser.finalize()
+        if not collector.ended:  # cut off before the closing boundary: a partial file must not be kept
+            raise InvalidInput("上傳格式錯誤")
     except (MultipartParseError, ValueError) as e:
         if isinstance(e, (InvalidInput, PhotoTooLarge)):
             raise

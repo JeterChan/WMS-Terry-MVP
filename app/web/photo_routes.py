@@ -44,7 +44,7 @@ def serve_photo(key: str, request: Request, user: User = Depends(current_user), 
         headers={
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "default-src 'none'; sandbox",
-            "Cache-Control": "private, max-age=86400",
+            "Cache-Control": "private, no-store",
             "Content-Disposition": "inline",
         },
     )

@@ -145,7 +145,9 @@ class SupabasePhotoStore:
         try:
             signed = r.json()["signedURL"]
         except (ValueError, KeyError, TypeError):
-            raise PhotoStoreError("照片儲存服務回應格式錯誤（簽名網址）") from None
+            signed = None
+        if not isinstance(signed, str) or not signed:
+            raise PhotoStoreError("照片儲存服務回應格式錯誤（簽名網址）")
         signed = signed if signed.startswith("/storage/v1") else "/storage/v1" + signed
         return self.base.removesuffix("/storage/v1") + signed
 

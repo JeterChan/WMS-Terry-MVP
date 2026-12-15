@@ -224,7 +224,9 @@ def test_dev_session_cookie_flags(app, session):
 
 
 def test_prod_session_cookie_is_secure(session):
-    prod = create_app(Settings(env="prod", secret_key="p" * 40, database_url="sqlite://"))
+    prod = create_app(
+        Settings(env="prod", secret_key="p" * 40, database_url="sqlite://", photo_backend="supabase", supabase_url="https://x.supabase.co", supabase_service_key="k")
+    )
     r = _login_response(prod, session, scheme="https")
     cookie = r.headers["set-cookie"].lower()
     assert "secure" in cookie and "samesite=lax" in cookie and "max-age=43200" in cookie and "httponly" in cookie

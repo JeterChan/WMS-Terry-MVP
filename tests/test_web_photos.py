@@ -56,7 +56,7 @@ def test_photos_uploaded_on_a_loan_show_on_its_page_and_are_served_to_logged_in_
     assert served == {"image/jpeg": LOAN_PHOTO, "image/png": PNG}
     r = logged_in_client.get(srcs[0])
     assert r.headers["x-content-type-options"] == "nosniff"
-    assert r.headers["cache-control"].startswith("private")
+    assert r.headers["cache-control"] == "private, no-store"  # nothing lingers in the browser after logout
 
 
 def test_photos_are_optional_a_loan_without_any_submits(logged_in_client, tray_s1):

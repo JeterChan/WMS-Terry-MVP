@@ -191,3 +191,30 @@ def test_the_app_serves_photos_from_the_configured_store(tmp_path):
 
     app = create_app(Settings(secret_key="test-secret", photo_dir=str(tmp_path / "ph")))
     assert isinstance(app.state.photo_store, LocalPhotoStore) and app.state.photo_store.directory == tmp_path / "ph"
+
+
+@pytest.mark.parametrize("signed", [None, "", 5, True, ["/x"], {"a": 1}])
+def test_a_signing_answer_without_a_usable_address_is_a_store_error(signed):
+    def answer(request):
+        return httpx.Response(200, json={"signedURL": signed})
+
+    store = SupabasePhotoStore(
+        "https://proj.supabase.co", SERVICE_KEY, "photos", client=httpx.Client(transport=httpx.MockTransport(answer))
+    )
+    with pytest.raises(PhotoStoreError):
+        store.url("a" * 32 + ".jpg")
+
+
+def test_production_refuses_to_keep_photos_on_the_local_disk(tmp_path):
+    from app.config import Settings
+    from app.main import create_app
+
+    key = "k" * 40
+    with pytest.raises(RuntimeError):
+        create_app(Settings(env="prod", secret_key=key, photo_backend="local"))
+    create_app(
+        Settings(
+            env="prod", secret_key=key, photo_backend="supabase", supabase_url="https://x.supabase.co", supabase_service_key="k"
+        )
+    )
+    create_app(Settings(env="dev", secret_key="dev", photo_backend="local", photo_dir=str(tmp_path)))

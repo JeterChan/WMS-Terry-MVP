@@ -123,3 +123,18 @@ def test_a_damaged_body_is_refused_not_crashed():
         except InvalidInput:
             continue
         assert files == []
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [b"", b"\r\n", f"\r\n--{BOUNDARY}".encode(), f"\r\n--{BOUNDARY}-".encode(), f"\r\n--{BOUNDARY}--".encode()[:-1]],
+)
+def test_a_body_cut_before_its_closing_boundary_is_refused(tail):
+    raw = b"".join([part("a.jpg", b"AAAA" * 10)])[: -len(b"\r\n")] + tail
+    with pytest.raises(InvalidInput):
+        read(raw)
+
+
+def test_the_closing_boundary_may_be_followed_by_a_trailing_newline():
+    raw = body(part("a.jpg", b"AAAA")) + b"\r\n"
+    assert read(raw)[0] == [b"AAAA"]
