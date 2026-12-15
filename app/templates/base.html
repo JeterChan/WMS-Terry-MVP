@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}批號追蹤 PoC{% endblock %}</title>
+  <style>
+    body { font-family: system-ui, "Noto Sans TC", sans-serif; margin: 0; color: #222; }
+    nav { display: flex; flex-wrap: wrap; gap: .25rem 1rem; padding: .75rem 1rem; background: #1f3a5f; }
+    nav a, nav button { color: #fff; text-decoration: none; background: none; border: 0; font: inherit; cursor: pointer; padding: 0; }
+    main { padding: 1rem; max-width: 60rem; margin: 0 auto; }
+    .error { color: #b00020; }
+  </style>
+  {% block head %}{% endblock %}
+</head>
+<body>
+  {% if user %}
+  <nav>
+    <a href="/">首頁</a>
+    <a href="/inbound">入庫</a>
+    <a href="/baseline">期初</a>
+    <a href="/exchange">換貨</a>
+    <a href="/loans">借出</a>
+    <a href="/returns">退回</a>
+    <a href="/items">品項</a>
+    <a href="/reconcile">對帳</a>
+    <a href="/lots">批號查詢</a>
+    <a href="/export">匯出</a>
+    <form method="post" action="/logout" style="display:inline"><button type="submit">登出</button></form>
+  </nav>
+  {% endif %}
+  <main>{% block content %}{% endblock %}</main>
+  <script src="/static/htmx.min.js"></script>
+</body>
+</html>

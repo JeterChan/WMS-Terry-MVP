@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}登入 - 批號追蹤 PoC{% endblock %}
+{% block content %}
+<h1>登入</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" action="/login">
+  <p><label>帳號 <input name="username" value="{{ username or '' }}" autofocus required></label></p>
+  <p><label>密碼 <input name="password" type="password" required></label></p>
+  <p><button type="submit">登入</button></p>
+</form>
+{% endblock %}
