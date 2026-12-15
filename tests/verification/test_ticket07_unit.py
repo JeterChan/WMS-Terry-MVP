@@ -1530,15 +1530,12 @@ def rows_of(page):
     return [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", r)).strip() for r in rows]
 
 
-def form_fields(page, action_suffix):
+def form_fields(page, action_suffix, contains=""):
     """What a browser would submit from the form whose action ends with `action_suffix` (hidden and text inputs)."""
-    m = re.search(
-        r'<form[^>]*action="([^"]*%s)"[^>]*>(.*?)</form>' % re.escape(action_suffix),
-        page,
-        re.S,
-    )
-    assert m, f"no form for {action_suffix}"
-    action, body = m.groups()
+    forms = re.findall(r'<form[^>]*action="([^"]*%s)"[^>]*>(.*?)</form>' % re.escape(action_suffix), page, re.S)
+    forms = [f for f in forms if contains in f[1]]
+    assert forms, f"no form for {action_suffix} {contains}"
+    action, body = forms[0]
     fields = {}
     for inp in re.finditer(r"<input([^>]*)>", body):
         attrs = dict(re.findall(r'([\w-]+)="([^"]*)"', inp.group(1)))
@@ -2324,3 +2321,132 @@ def test_the_http_borrowed_line_with_an_html_source_tray_is_escaped_everywhere_a
     done = web.get(path).text
     assert "<img src=x" not in done
     assert "<img src=x" not in web.get("/trays").text
+
+
+# ==================================================================================== source tray through the panel (re-verification of 2235887)
+
+
+@pytest.fixture
+def unbound_a2(repos, user):
+    """A1 bound; A2 in the master but GTIN2 NOT bound; S1 holds an A1 piece; S2 holds one A2 piece (so a bind can borrow it)."""
+    import_items(repos, [EcRow("A1", "脊椎螺釘", "", {}), EcRow("A2", "骨板", "", {})])
+    bind_gtin(repos, GTIN, "A1", user)
+    baseline(repos, user, "S1", ["L1"])
+    put(repos, user, CO, "A2", "LQ", 1, tray_no="S2")
+
+
+def test_the_panel_search_round_trip_keeps_the_source_tray(web, repos, unbound_a2):
+    path = open_page(web)
+    r = post_scan(web, path, lab("LQ", GTIN2), source_tray="S2")
+    assert r.status_code == 200 and "新的條碼：請綁定品項" in r.text
+    # the search form is a GET: submit exactly what the browser would send
+    action, fields = form_fields(r.text, path)
+    assert fields.get("source_tray") == "S2" and fields["pending"] == lab("LQ", GTIN2)
+    fields["q"] = "骨板"
+    searched = web.get(action, params=fields)
+    assert searched.status_code == 200 and "綁定並加入" in searched.text
+    for suffix in ("/bind", "/unregistered"):
+        _, f = form_fields(searched.text, suffix)
+        assert f["source_tray"] == "S2", suffix
+    action, f = form_fields(searched.text, "/bind", 'value="A2"')
+    assert web.post(action, data=f, follow_redirects=False).status_code == 303
+    added = doc_of(repos, path).lines[-1]
+    assert (added.item_code, added.lot, added.source_tray) == ("A2", "LQ", "S2")
+    web.post(f"{path}/submit", follow_redirects=False)
+    assert tray(repos, CO, "S2") == {}
+    assert tray(repos, H, "S1")[("A2", "LQ")] == 1
+
+
+def test_bind_then_expiry_prompt_chain_keeps_the_source_tray(web, repos, unbound_a2):
+    path = open_page(web)
+    raw = lab("LQ", GTIN2, "200101")
+    r = post_scan(web, path, raw, source_tray="S2")
+    assert "新的條碼：請綁定品項" in r.text  # the unbound GTIN comes first
+    action, f = form_fields(r.text, "/bind", 'value="A2"')
+    assert f["source_tray"] == "S2"
+    r = web.post(action, data=f, follow_redirects=False)  # bound now; the expiry rule speaks
+    assert r.status_code == 400 and "效期剩不到一年，請填原因" in r.text
+    action, f = form_fields(r.text, "/scan")
+    assert f["source_tray"] == "S2" and f["raw"] == raw
+    f["expiry_reason"] = "急件"
+    assert web.post(action, data=f, follow_redirects=False).status_code == 303
+    added = doc_of(repos, path).lines[-1]
+    assert (added.item_code, added.source_tray, added.expiry_reason) == ("A2", "S2", "急件")
+    web.post(f"{path}/submit", follow_redirects=False)
+    assert lot_total(repos, CO, "A2", "LQ") == 0  # the piece came from S2, not from loose stock
+    assert loose(repos) == {}
+
+
+def test_unlisted_then_expiry_chain_keeps_the_source_tray(web, repos, user, s1):
+    other = documents.create_baseline(repos, CO, "S2", user)
+    documents.add_line(repos, other, sc(repos, "UL", GTIN3, "200101"), reason="新品尚未建檔")
+    documents.submit_simple(repos, other, user)
+    path = open_page(web)
+    raw = lab("UL", GTIN3, "200101")
+    r = post_scan(web, path, raw, source_tray="S2")
+    action, f = form_fields(r.text, "/unregistered")
+    f["reason"] = "新品尚未建檔"
+    r = web.post(action, data=f, follow_redirects=False)
+    assert r.status_code == 400 and "效期剩不到一年，請填原因" in r.text
+    action, f = form_fields(r.text, "/unregistered")
+    assert f["source_tray"] == "S2" and f["reason"] == "新品尚未建檔"
+    f["expiry_reason"] = "急件"
+    assert web.post(action, data=f, follow_redirects=False).status_code == 303
+    added = doc_of(repos, path).lines[-1]
+    assert (added.source_tray, added.reason, added.expiry_reason) == ("S2", "新品尚未建檔", "急件")
+
+
+def test_an_own_tray_source_through_the_panel_is_refused_and_keeps_the_panel_state(web, repos, unbound_a2):
+    path = open_page(web)
+    r = post_scan(web, path, lab("LQ", GTIN2), source_tray="S1")
+    _, f = form_fields(r.text, "/unregistered")
+    f["reason"] = "x"
+    r = web.post(f"{path}/unregistered", data=f, follow_redirects=False)
+    assert r.status_code == 400 and "來源出貨盤不能是這張借出單的出貨盤" in r.text
+    assert len(doc_of(repos, path).lines) == 1
+
+
+def test_a_hostile_source_tray_in_the_panel_url_is_escaped_and_inert(web, repos, unbound_a2):
+    path = open_page(web)
+    r = web.get(path, params={"pending": lab("LQ", GTIN2), "source_tray": XSS})
+    assert r.status_code == 200 and "<img src=x" not in r.text and "&lt;img" in r.text or "&#34;&gt;&lt;img" in r.text
+    _, f = form_fields(r.text, "/unregistered")
+    assert f["source_tray"] == XSS  # the browser would send it back unchanged: accepted as a tray name, not executed
+    r = web.get(path, params={"pending": lab("LQ", GTIN2), "source_tray": "a\x00b"})
+    assert r.status_code in (200, 400, 422)
+    f["reason"] = "x"
+    r = web.post(f"{path}/unregistered", data={**f, "source_tray": "a\x00b"}, follow_redirects=False)
+    assert r.status_code == 400 and len(doc_of(repos, path).lines) == 1
+
+
+@pytest.mark.parametrize("kind", ["inbound", "baseline"])
+def test_inbound_and_baseline_panels_ignore_an_empty_source_tray_and_refuse_a_filled_one(web, repos, user, master, kind):
+    import_items(repos, [EcRow("A3", "第三品項", "", {})])
+    if kind == "inbound":
+        path = web.post("/inbound", data={"from_wh": "冠亞倉", "to_wh": ""}, follow_redirects=False).headers["location"]
+    else:
+        path = web.post("/baseline", data={"to_wh": CO, "tray_no": "T1"}, follow_redirects=False).headers["location"]
+    fresh = lab("N1", "00000000000024")
+    page = web.post(f"{path}/scan", data={"raw": fresh}, follow_redirects=False).text
+    assert "新的條碼：請綁定品項" in page
+    _, f = form_fields(page, "/unregistered")
+    assert f["source_tray"] == ""  # the empty hidden field is what the panel sends
+    f["reason"] = "新品"
+    assert web.post(f"{path}/unregistered", data=f, follow_redirects=False).status_code == 303
+    page = web.post(f"{path}/scan", data={"raw": lab("N2", "00000000000031")}, follow_redirects=False).text
+    action, f = form_fields(page, "/bind", 'value="A3"')
+    assert f["source_tray"] == "" and web.post(action, data=f, follow_redirects=False).status_code == 303
+    page = web.post(f"{path}/scan", data={"raw": lab("N3", "00000000000048")}, follow_redirects=False).text
+    _, f = form_fields(page, "/unregistered")
+    f.update(reason="新品", source_tray="S2")
+    before = len(documents.get_document(repos, int(path.rsplit("/", 1)[1]), kind).lines)
+    r = web.post(f"{path}/unregistered", data=f, follow_redirects=False)
+    assert r.status_code == 400 and CJK.search(re.search(r'<p class="error">(.*?)</p>', r.text, re.S).group(1))
+    repos.session.expire_all()
+    assert len(documents.get_document(repos, int(path.rsplit("/", 1)[1]), kind).lines) == before
+    # a filled value on the GET (search) of these pages only echoes into the hidden field; posting it back is refused
+    got = web.get(path, params={"pending": lab("N3", "00000000000048"), "source_tray": "S2"})
+    assert got.status_code == 200
+    _, f = form_fields(got.text, "/unregistered")
+    f["reason"] = "新品"
+    assert web.post(f"{path}/unregistered", data=f, follow_redirects=False).status_code == 400

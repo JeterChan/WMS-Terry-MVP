@@ -482,3 +482,40 @@ def test_all_three_rules_in_one_urgent_loan_and_the_pages_after(page: Page, fres
     listed = [r for r in table_rows(page)]
     assert any(r[0] == "S-01" and r[1] == "台北長庚" for r in listed)
     assert not any(r[0] == "S-02" for r in listed)
+
+
+def test_the_panel_search_round_trip_keeps_the_source_tray_in_a_real_browser(page: Page, fresh_server):
+    base = fresh_server
+    login(page, base)
+    upload_master(page, base)
+    make_tray(page, base, "S-01", lots=("KEEP",))
+    new_baseline(page, base, "S-02")
+    scan(page, label("UL", gtin=GTIN3))
+    page.locator("input[name=reason]").fill("新品尚未建檔")
+    with page.expect_navigation():
+        page.get_by_role("button", name="以未建檔品項登錄").click()
+    submit_document(page)
+
+    open_loan(page, base, "S-01")
+    loan_opened(page, base)
+    page.locator("input[name=source_tray]").click()
+    page.keyboard.type("S-02")
+    page.keyboard.press("Enter")
+    scan(page, label("UL", gtin=GTIN3))
+    expect(page.get_by_role("heading", name="新的條碼：請綁定品項")).to_be_visible()
+    # the search is a GET: after it the panel is still there and every form still names the source tray
+    page.locator("input[name=q]").fill("脊椎")
+    with page.expect_navigation():
+        page.get_by_role("button", name="搜尋", exact=True).click()
+    expect(page.get_by_role("heading", name="新的條碼：請綁定品項")).to_be_visible()
+    assert page.locator("input[name=source_tray][type=hidden]").evaluate_all("els => els.map(e => e.value)") == [
+        "S-02"
+    ] * page.locator("input[name=source_tray][type=hidden]").count()
+    assert page.locator("input[name=source_tray][type=hidden]").count() >= 3  # search, bind (one item), unlisted
+    page.locator("input[name=reason]").fill("新品尚未建檔")
+    with page.expect_navigation():
+        page.get_by_role("button", name="以未建檔品項登錄").click()
+    (row,) = rows_with(page, "UL")
+    assert "取自出貨盤 S-02" in row[6]
+    submit_document(page)
+    assert lots_on(page, tray_url(base, CO, "S-02")) == []
