@@ -22,6 +22,9 @@ PREFIX = {"inbound": "IN", "baseline": "BASE", "exchange_out": "EXC", "loan": "O
 # Later document kinds add their own entry here.
 ROUTES = {"inbound": ("supplier", "company"), "baseline": ("opening", "company")}
 
+# Kinds that move loose stock only: they must never carry a tray number.
+NO_TRAY_KINDS = ("inbound", "exchange_out")
+
 MAX_REASON_LENGTH = 500
 
 
@@ -47,6 +50,8 @@ def create_document(
         raise InvalidInput(f"未知的單據類型 {kind}")
     if kind == "baseline":
         tray_no = inventory.clean_tray_no(tray_no)
+    elif kind in NO_TRAY_KINDS and tray_no is not None:
+        raise InvalidInput("此單據類型不使用出貨盤編號")
     if kind in ROUTES:
         for code, expected in zip((from_wh, to_wh), ROUTES[kind]):
             warehouse = None if has_control_chars(code) else repos.warehouses.get(code)

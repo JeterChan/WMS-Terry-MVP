@@ -1,5 +1,6 @@
 """The movement ledger: write movements, derive what any location currently holds."""
 
+import unicodedata
 from dataclasses import dataclass
 from datetime import date
 
@@ -77,12 +78,20 @@ def trays(repos: Repositories, tray_no: str | None = None) -> list[TrayLocation]
     return repos.movements.trays(tray_no)
 
 
+_INVISIBLE = dict.fromkeys(map(ord, "\u200b\u200c\u200d\ufeff"))  # zero-width characters, removed
+_LINE_SEPARATORS = ("\u2028", "\u2029")
+
+
 def clean_tray_no(text: str | None) -> str:
-    """A 出貨盤編號 typed by hand: trimmed, non-empty, bounded, no control characters."""
-    tray_no = (text or "").strip()
+    """A 出貨盤編號 typed by hand, in its one canonical form.
+
+    Unicode NFKC (full-width letters become ASCII), zero-width characters removed, trimmed;
+    then it must be non-empty, bounded, and free of control characters and line separators.
+    """
+    tray_no = unicodedata.normalize("NFKC", text or "").translate(_INVISIBLE).strip()
     if not tray_no:
         raise InvalidInput("請輸入出貨盤編號")
-    if has_control_chars(tray_no):
+    if has_control_chars(tray_no) or any(c in tray_no for c in _LINE_SEPARATORS):
         raise InvalidInput("出貨盤編號不可包含控制字元")
     if len(tray_no) > MAX_TRAY_NO_LENGTH:
         raise InvalidInput(f"出貨盤編號不可超過 {MAX_TRAY_NO_LENGTH} 字")

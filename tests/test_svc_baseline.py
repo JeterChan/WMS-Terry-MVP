@@ -202,3 +202,29 @@ def test_find_tray_says_where_the_tray_is(repos, user, bound_item, scan):
     assert inventory.trays(repos, " S1 ") == inventory.trays(repos, "S1")
     assert inventory.trays(repos, "S3") == []
     assert inventory.trays(repos, "a\x00b") == []
+
+
+def test_tray_numbers_are_normalised_so_look_alikes_are_the_same_tray(repos, user, bound_item, scan):
+    for typed in ("S1", "Ｓ１", "S1​", "﻿S‌1‍", " S１ "):
+        assert documents.create_baseline(repos, "冠亞暫存倉", typed, user).tray_no == "S1"
+    doc = documents.create_baseline(repos, "冠亞暫存倉", "Ｓ１", user)
+    documents.add_line(repos, doc, scan("L1"))
+    documents.submit_simple(repos, doc, user)
+    assert tray(repos, "冠亞暫存倉", "S1") == {("A1", "L1"): 1}
+    assert tray(repos, "冠亞暫存倉", "S1​") == {("A1", "L1"): 1}
+    assert [t.tray_no for t in inventory.trays(repos, "Ｓ１")] == ["S1"]
+
+
+@pytest.mark.parametrize("bad", ["​", "﻿‌‍", "a b", "a b", " ", "a\x85b"])
+def test_invisible_only_and_line_separator_tray_numbers_are_refused(repos, user, bad):
+    with pytest.raises(InvalidInput):
+        documents.create_baseline(repos, "冠亞暫存倉", bad, user)
+    assert documents.list_documents(repos, "baseline") == []
+
+
+@pytest.mark.parametrize("kind, frm, to", [("inbound", "冠亞倉", "冠亞暫存倉"), ("exchange_out", "冠亞暫存倉", "冠亞倉")])
+def test_documents_that_do_not_use_trays_refuse_a_tray_number(repos, user, kind, frm, to):
+    with pytest.raises(InvalidInput):
+        documents.create_document(repos, kind, frm, to, user, tray_no="S1")
+    assert documents.list_documents(repos, kind) == []
+    assert documents.create_document(repos, kind, frm, to, user).tray_no is None

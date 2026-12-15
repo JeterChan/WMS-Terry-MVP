@@ -29,10 +29,17 @@ def tray_content(
     request: Request,
     code: str,
     tray_no: str,
+    no: str | None = None,
     user: User = Depends(current_user),
     session: Session = Depends(get_session),
 ):
-    rows = inventory.tray_content(Repositories(session), code, tray_no)
+    """One tray's content. The number is the path tail, or `?no=` when it is only dots."""
+    if no is not None:
+        tray_no = no
+    repos = Repositories(session)
+    rows = inventory.tray_content(repos, code, tray_no)
     return templates.TemplateResponse(
-        request, "tray.html", {"user": user, "code": code, "tray_no": tray_no.strip(), "rows": rows}
+        request,
+        "tray.html",
+        {"user": user, "code": code, "tray_no": inventory.clean_tray_no(tray_no), "rows": rows},
     )

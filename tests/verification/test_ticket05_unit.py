@@ -585,7 +585,7 @@ def test_bad_tray_numbers_are_refused_and_create_nothing(repos, user, bad):
         ("100%", "100%"),
         ("a?b#c&d=e", "a?b#c&d=e"),
         ("<b>", "<b>"),
-        ("１２３", "１２３"),
+        ("１２３", "123"),  # NFKC: full-width digits are the same tray as ASCII (coordinator decision)
     ],
 )
 def test_tray_numbers_are_trimmed_and_otherwise_kept_verbatim(

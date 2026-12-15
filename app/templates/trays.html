@@ -15,7 +15,7 @@
   <tbody>
     {% for t in trays %}
     <tr>
-      <td><a href="/warehouses/{{ t.warehouse | urlencode }}/trays/{{ t.tray_no | urlencode }}">{{ t.tray_no }}</a></td>
+      <td><a href="{{ t.tray_no | tray_url(t.warehouse) }}">{{ t.tray_no }}</a></td>
       <td>{{ t.warehouse }}</td><td>{{ t.lots }}</td><td{% if t.qty < 0 %} class="error"{% endif %}>{{ t.qty }}</td>
     </tr>
     {% endfor %}

@@ -204,3 +204,31 @@ def test_a_tray_number_with_a_slash_round_trips(logged_in_client, repos, bound_i
     page = logged_in_client.get("/trays").text
     link = re.search(r'href="(/warehouses/[^"]*/trays/[^"]*)"', page).group(1)
     assert "L1" in logged_in_client.get(link).text
+
+
+def test_tray_links_survive_url_resolution_for_dot_like_numbers(logged_in_client, repos, bound_item):
+    from urllib.parse import unquote, urlsplit
+
+    for tray_no in ("..", ".", "S1/../S2", "./S1", "a/./b", "a/.."):
+        path = create(logged_in_client, tray_no=tray_no)
+        scan(logged_in_client, path, label("L-" + str(abs(hash(tray_no)) % 1000)))
+        logged_in_client.post(f"{path}/submit")
+    page = logged_in_client.get("/trays").text
+    links = re.findall(r'href="(/warehouses/[^"]*/trays/[^"]*)"', page)
+    assert len(links) == 6
+    for link in links:
+        assert not {".", ".."} & set(urlsplit(link).path.split("/")), link
+        r = logged_in_client.get(link)
+        assert r.status_code == 200 and "尚無內容" not in r.text, link
+    shown = {re.search(r"<h1>出貨盤 (.*?)</h1>", logged_in_client.get(l).text).group(1) for l in links}
+    assert shown == {"..", ".", "S1/../S2", "./S1", "a/./b", "a/.."}
+
+
+def test_a_fullwidth_or_zero_width_tray_number_opens_the_same_tray(logged_in_client, repos, bound_item):
+    path = create(logged_in_client, tray_no="Ｓ１")
+    scan(logged_in_client, path, label("L1"))
+    logged_in_client.post(f"{path}/submit")
+    assert "L1" in logged_in_client.get("/warehouses/冠亞暫存倉/trays/S1").text
+    assert "L1" in logged_in_client.get("/warehouses/冠亞暫存倉/trays/S1​").text
+    assert "<h1>出貨盤 S1</h1>" in logged_in_client.get("/warehouses/冠亞暫存倉/trays/Ｓ１").text
+    assert logged_in_client.post("/baseline", data={"to_wh": "冠亞暫存倉", "tray_no": "a b"}).status_code == 400
