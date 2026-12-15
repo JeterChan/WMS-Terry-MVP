@@ -6,4 +6,11 @@
     </label>
     <button type="submit">加入</button>
   </p>
+  {% if doc.kind == "loan" %}
+  <p>
+    <label>來源出貨盤（急件從同一公司倉庫的另一個出貨盤挪來時才填；不填則取自散貨）
+      <input name="source_tray" value="{{ source_tray }}" maxlength="50" size="20">
+    </label>
+  </p>
+  {% endif %}
 </form>

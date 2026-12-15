@@ -14,13 +14,44 @@
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
 {% if doc.status == "draft" %}
+  {% if expiry_scan %}
+  <section>
+    <h2>效期剩不到一年</h2>
+    <p>GTIN {{ expiry_scan.data.gtin }}，批號 {{ expiry_scan.data.lot or "（無）" }}，效期 {{ expiry_scan.data.exp_date }}。請填原因，才能加入這一件。</p>
+    <form method="post" action="{{ base }}/{{ 'scan' if expiry_scan.item else 'unregistered' }}">
+      <input type="hidden" name="raw" value="{{ expiry_raw }}">
+      <input type="hidden" name="source_tray" value="{{ source_tray }}">
+      {% if not expiry_scan.item %}<input type="hidden" name="reason" value="{{ reason }}">{% endif %}
+      <label>效期原因 <input name="expiry_reason" maxlength="500" size="40" required autofocus></label>
+      <button type="submit">填原因並加入</button>
+    </form>
+  </section>
+  {% endif %}
   {% with action = base ~ "/scan" %}{% include "_scan.html" %}{% endwith %}
   {% if pending_scan %}{% include "_bind.html" %}{% endif %}
 {% endif %}
 
+{% if doc.kind == "loan" and doc.status == "draft" and shortfall %}
+<section>
+  <h2>此盤比上次出貨少了</h2>
+  <p>相較上一張已送出的借出單 {{ last_loan.number }}，出貨盤 {{ doc.tray_no }} 目前少了以下批號：</p>
+  <table>
+    <thead><tr><th>品項編碼</th><th>品項名稱</th><th>批號</th><th>製造日期</th><th>效期</th><th>少了幾件</th></tr></thead>
+    <tbody>
+      {% for r in shortfall %}
+      <tr>
+        <td>{{ r.item_code }}</td><td>{{ r.item_name }}</td><td>{{ r.lot or "" }}</td>
+        <td>{{ r.mfg_date or "" }}</td><td>{{ r.exp_date or "" }}</td><td>{{ r.qty }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
 <h2>{{ "出貨內容" if doc.kind == "loan" else "掃描行" }}</h2>
 {% if doc.kind == "loan" and doc.status == "draft" %}
-<p>已帶入出貨盤目前的內容；只要掃這次補進盤裡的材料。重掃已帶入的材料只會增加「已確認」，不會多加一件。</p>
+<p>已帶入出貨盤目前的內容；只要掃這次補進盤裡的材料。重掃已帶入的材料只會增加「已確認」，不會多加一件。帶入但這次不放進盤的材料按「移出此件」，送出後它留在公司倉庫的散貨。</p>
 {% endif %}
 {% if doc.lines %}
 <table>
@@ -41,14 +72,24 @@
       <td>{{ line.qty }}</td>
       {% endif %}
       {% if doc.kind == "loan" %}
-      <td>{{ "帶入" if line.source == "prefill" else "補入" }}</td>
+      <td>{% if line.source == "prefill" %}帶入{% else %}補入{% if line.source_tray %}（取自出貨盤 <a href="{{ line.source_tray | tray_url(doc.from_wh) }}">{{ line.source_tray }}</a>）{% endif %}{% endif %}</td>
       <td>{% if line.source == "prefill" %}{{ line.confirmed_qty }} / {{ line.qty }}{% endif %}</td>
       {% endif %}
-      <td>{{ line.reason or "" }}</td>
+      <td>
+        {% if line.removed %}已移出：{{ line.reason }}{% else %}{{ line.reason or "" }}{% endif %}
+        {% if line.expiry_reason %}效期原因：{{ line.expiry_reason }}{% endif %}
+      </td>
       {% if doc.status == "draft" %}
       <td>
         {% if line.source != "prefill" %}
         <form method="post" action="{{ base }}/lines/{{ line.id }}/delete"><button type="submit">刪除</button></form>
+        {% elif doc.kind == "loan" and not line.removed %}
+        <form method="post" action="{{ base }}/lines/{{ line.id }}/remove">
+          <select name="reason" aria-label="移出原因">
+            {% for r in remove_reasons %}<option value="{{ r }}">{{ r }}</option>{% endfor %}
+          </select>
+          <button type="submit">移出此件</button>
+        </form>
         {% endif %}
       </td>
       {% endif %}

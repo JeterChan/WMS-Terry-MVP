@@ -4,13 +4,22 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_user
 from app.db import get_session
-from app.models import User
+from app.models import Document, User
 from app.repositories import Repositories
-from app.services import inventory, loans
-from app.web.document_flow import HANDLED, Flow, add_document_routes, status_of
+from app.services import documents, inventory, loans
+from app.web.document_flow import HANDLED, DocId, Flow, LineId, add_document_routes, detail_page, status_of
 from app.web.templating import templates
 
 router = APIRouter()
+
+def _page_extras(repos: Repositories, doc: Document) -> dict:
+    """Loan page variables: the 移出此件 reasons and, on a draft, what the tray lacks since its last shipment."""
+    extras: dict = {"remove_reasons": loans.REMOVE_REASONS, "shortfall": [], "last_loan": None}
+    if doc.status == "draft":
+        extras["last_loan"] = loans.last_shipped_loan(repos, doc.from_wh, doc.tray_no)
+        extras["shortfall"] = loans.shortfall(repos, doc.from_wh, doc.tray_no)
+    return extras
+
 
 FLOW = Flow(
     kind="loan",
@@ -18,7 +27,10 @@ FLOW = Flow(
     list_label="借出單列表",
     add_scan=loans.add_loan_scan,
     submit=loans.submit_loan,
+    scan_options=True,
+    page_extras=_page_extras,
 )
+
 
 
 def _list_page(
@@ -63,6 +75,24 @@ def create_loan(
         return _list_page(
             request, repos, user, status_code=status_of(e), error=str(e), from_wh=from_wh, to_wh=to_wh, tray_no=tray_no
         )
+    return RedirectResponse(f"/loans/{doc.id}", status_code=303)
+
+
+@router.post("/loans/{doc_id}/lines/{line_id}/remove")
+def remove_line(
+    request: Request,
+    doc_id: DocId,
+    line_id: LineId,
+    reason: str = Form(""),
+    user: User = Depends(current_user),
+    session: Session = Depends(get_session),
+):
+    repos = Repositories(session)
+    doc = documents.get_document(repos, doc_id, "loan")
+    try:
+        loans.remove_line(repos, documents.get_line(repos, doc, line_id), reason)
+    except HANDLED as e:
+        return detail_page(request, repos, user, FLOW, doc, status_code=status_of(e), error=str(e))
     return RedirectResponse(f"/loans/{doc.id}", status_code=303)
 
 
