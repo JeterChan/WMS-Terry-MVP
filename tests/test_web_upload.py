@@ -1,6 +1,7 @@
 """The streaming reader for photo uploads: caps are enforced while the body arrives, not after."""
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -40,10 +41,16 @@ class Chunks:
             yield chunk
 
 
+def run(coro):
+    """Run a coroutine on its own loop in its own thread (the e2e tests leave a loop running in this one)."""
+    with ThreadPoolExecutor(1) as pool:
+        return pool.submit(asyncio.run, coro).result()
+
+
 def read(raw: bytes, content_type=CT, length="auto", chunk=64 * 1024):
     stream = Chunks(raw, chunk)
     n = len(raw) if length == "auto" else length
-    return asyncio.run(read_photo_files(content_type, n, stream)), stream
+    return run(read_photo_files(content_type, n, stream)), stream
 
 
 def test_reads_each_uploaded_file_whatever_the_chunking():
@@ -72,7 +79,7 @@ def test_a_file_over_the_cap_stops_the_read_at_once():
     raw = body(part("a.jpg", b"x" * big))
     stream = Chunks(raw, total=500 * MB)  # the client keeps sending far more
     with pytest.raises(PhotoTooLarge):
-        asyncio.run(read_photo_files(CT, None, stream))
+        run(read_photo_files(CT, None, stream))
     assert stream.pulled < 10 * MB + 256 * 1024  # the rest of the body was never read
 
 
@@ -84,7 +91,7 @@ def test_a_file_of_exactly_the_cap_is_read():
 def test_a_declared_length_over_the_cap_reads_nothing():
     stream = Chunks(b"x", total=10 * MB)
     with pytest.raises(PhotoTooLarge):
-        asyncio.run(read_photo_files(CT, MAX_REQUEST_BYTES + 1, stream))
+        run(read_photo_files(CT, MAX_REQUEST_BYTES + 1, stream))
     assert stream.pulled == 0
 
 
@@ -92,7 +99,7 @@ def test_a_body_that_outgrows_its_declared_length_is_cut_off():
     opening = f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="note"\r\n\r\n'.encode()
     stream = Chunks(opening, total=500 * MB)  # no length declared (chunked); an ignored field that never ends
     with pytest.raises(PhotoTooLarge):
-        asyncio.run(read_photo_files(CT, None, stream))
+        run(read_photo_files(CT, None, stream))
     assert stream.pulled <= MAX_REQUEST_BYTES + 64 * 1024
 
 
