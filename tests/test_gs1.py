@@ -139,3 +139,23 @@ def test_a_leading_control_character_is_refused():
 
 def test_line_breaks_between_bracketed_groups_are_fine():
     assert parse_gs1("(01)04719886972191\r\n(11)260204\n(10)25M145") == SAMPLE
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "0104719886972191" + "10AB(C)D",
+        "]C10104719886972191" + "10AB(C)D",
+        "0104719886972191" + "10AB(C)D" + "\r\n",
+        "0104719886972191" + "10AB(C)D\x1d17271231",
+    ],
+)
+def test_raw_scanner_lot_may_contain_parentheses(raw):
+    d = parse_gs1(raw)
+    assert d.lot == "AB(C)D"
+    assert d.exp_date == (date(2027, 12, 31) if "17271231" in raw else None)
+
+
+def test_raw_lot_with_a_control_character_is_still_refused():
+    with pytest.raises(GS1Error):
+        parse_gs1("0104719886972191" + "10AB(C)\x00D")

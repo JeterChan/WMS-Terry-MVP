@@ -120,7 +120,7 @@ def parse_gs1(raw: str) -> GS1Data:
     text = _SYMBOLOGY_PREFIX.sub("", text, count=1).strip()
     if not text:
         raise GS1Error("沒有掃描內容")
-    fields = _fields_from_brackets(text) if "(" in text else _fields_from_elements(text)
+    fields = _fields_from_brackets(text) if text.startswith("(") else _fields_from_elements(text)
 
     gtin = fields.get("01")
     if gtin is None:
