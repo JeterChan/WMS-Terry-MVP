@@ -253,7 +253,7 @@ def test_photo_journey_loan_photos_return_photos_and_the_contents_side_by_side(
     assert r.headers["content-type"] == "image/png"
     assert r.headers["x-content-type-options"] == "nosniff"
     assert "default-src 'none'" in r.headers["content-security-policy"]
-    assert r.headers["cache-control"].startswith("private")
+    assert r.headers["cache-control"] == "private, no-store"
 
     # a visitor who is not logged in gets the login page instead of the photo
     visitor = page.context.browser.new_context()
@@ -293,10 +293,16 @@ def test_photo_journey_loan_photos_return_photos_and_the_contents_side_by_side(
     assert len(photo_files(photo_dir)) == 5
 
     # --- logging out closes the photos too
+    # the browser has just shown the photo in its own tab; after logging out it must ask the server again
+    page.goto(base + all_loan_hrefs[0])
+    assert page.evaluate("document.contentType") == "image/png" or page.evaluate("document.contentType") == "image/jpeg"
     page.goto(base + "/")
     page.get_by_role("button", name=re.compile("登出")).click()
     page.goto(base + all_loan_hrefs[0])
     expect(page).to_have_url(base + "/login")
+    page.goto(loan_url)
+    expect(page).to_have_url(base + "/login")
+    assert page.evaluate("document.querySelectorAll('img').length") == 0  # nothing of the loan page is shown from a cache
 
 
 def test_photos_are_optional_and_both_pages_say_so(page: Page, photo_server):

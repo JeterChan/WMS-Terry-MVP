@@ -298,10 +298,7 @@ def test_a_polyglot_passes_the_magic_byte_check_but_is_only_ever_served_as_its_i
     assert r.headers["x-content-type-options"] == "nosniff"
     csp = r.headers["content-security-policy"]
     assert "default-src 'none'" in csp and "sandbox" in csp
-    assert (
-        r.headers["cache-control"].startswith("private")
-        and "public" not in r.headers["cache-control"]
-    )
+    assert r.headers["cache-control"] == "private, no-store"
     assert r.headers["content-disposition"].startswith("inline")
     assert "access-control-allow-origin" not in r.headers
 
@@ -2309,3 +2306,252 @@ def test_every_key_the_stores_make_is_valid_and_unguessable_in_shape():
     assert len(keys) == 200 and all(valid_key(k) for k in keys)
     assert all(re.fullmatch(r"[0-9a-f]{32}\.(jpg|png|webp|heic)", k) for k in keys)
     assert store.read("../etc/passwd") is None
+
+
+# ------------------------------------------- 13. re-verification of the fixes (truncation, prod, no-store)
+
+CLOSE = f"--{BOUNDARY}--\r\n".encode()
+FIELD_HEAD = f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="note"\r\n\r\n'.encode()
+WHOLE = body(part("a.jpg", JPEG))
+TRUNCATED = {
+    "inside the data": FILE_PART_HEAD + JPEG,
+    "after the data": FILE_PART_HEAD + JPEG + b"\r\n",
+    "boundary started": FILE_PART_HEAD + JPEG + f"\r\n--{BOUNDARY}".encode(),
+    "boundary one dash": FILE_PART_HEAD + JPEG + f"\r\n--{BOUNDARY}-".encode(),
+    "boundary line without dashes": FILE_PART_HEAD + JPEG + f"\r\n--{BOUNDARY}\r\n".encode(),
+    "after the blank line, no data": FILE_PART_HEAD,
+    "headers without blank line": FILE_PART_HEAD[:-2],
+    "first boundary line only": f"--{BOUNDARY}\r\n".encode(),
+    "first boundary only": f"--{BOUNDARY}".encode(),
+    "empty body": b"",
+    "photo complete, next field cut": body(part("a.jpg", JPEG))[: -len(CLOSE)] + FIELD_HEAD + b"xx",
+    "photo complete, nothing after its boundary": body(part("a.jpg", JPEG))[: -len(CLOSE)] + f"--{BOUNDARY}\r\n".encode(),
+    "two photos, second cut": part("a.jpg", JPEG) + FILE_PART_HEAD + PNG,
+    "five photos, no closing": b"".join(part(f"{i}.jpg", JPEG) for i in range(5)),
+    "no photo, no closing": FIELD_HEAD + b"x\r\n",
+}
+
+
+@pytest.mark.parametrize("raw", TRUNCATED.values(), ids=TRUNCATED.keys())
+def test_every_shape_of_cut_off_body_is_refused_in_chinese_and_keeps_nothing(app, session, logged_in_client, loan_path, raw):
+    r = logged_in_client.post(f"{loan_path}/photos", content=raw, headers={"Content-Type": CT}, follow_redirects=False)
+    assert r.status_code == 400 and has_chinese(r.text), (r.status_code, r.text[:80])
+    nothing_kept(app, session)
+
+
+@pytest.mark.parametrize("cut", [1, 2, 3, 4, 5, 20, 100, 500])
+def test_a_whole_good_upload_cut_short_by_any_number_of_bytes_is_never_stored(app, session, logged_in_client, loan_path, cut):
+    """Chop the tail off a complete form byte by byte: a refusal each time (the lone trailing CRLF may be missing)."""
+    raw = WHOLE[:-cut]
+    r = logged_in_client.post(f"{loan_path}/photos", content=raw, headers={"Content-Type": CT}, follow_redirects=False)
+    if cut in (1, 2):
+        assert r.status_code in (303, 400)  # only (part of) the final CRLF is missing; `--boundary--` itself is complete
+    else:
+        assert r.status_code == 400, (cut, r.status_code)
+    files_match_rows(app, session)
+    if r.status_code == 400:
+        nothing_kept(app, session)
+
+
+def test_every_prefix_of_a_complete_form_is_refused_except_those_that_hold_the_closing_boundary(app, session, logged_in_client, loan_path):
+    raw = body(part("a.jpg", JPEG))
+    accepted = []
+    for n in range(0, len(raw), 7):
+        r = logged_in_client.post(f"{loan_path}/photos", content=raw[:n], headers={"Content-Type": CT}, follow_redirects=False)
+        assert r.status_code in (303, 400)
+        if r.status_code == 303:
+            accepted.append(n)
+    assert all(n >= len(raw) - len(CLOSE) + len(f"--{BOUNDARY}--") - 7 for n in accepted), accepted  # only prefixes ending at the close
+    assert len(rows(session)) == len(accepted)  # one row per accepted prefix, and each of them was a whole photo
+    files_match_rows(app, session)
+
+
+def test_the_closing_boundary_without_its_final_crlf_is_still_a_complete_body(app, session, logged_in_client, loan_path):
+    r = logged_in_client.post(f"{loan_path}/photos", content=WHOLE.rstrip(b"\r\n"), headers={"Content-Type": CT}, follow_redirects=False)
+    assert r.status_code == 303 and len(rows(session)) == 1
+
+
+@pytest.mark.parametrize(
+    "epilogue",
+    [b"\r\n", b"\r\n\r\n\r\n", b"epilogue text", b"\x00" * 1000, b"j" * 1_000_000, b"--" + BOUNDARY.encode() + b"\r\n"],
+    ids=["crlf", "blank lines", "text", "nuls", "1 MB junk", "a boundary line again"],
+)
+def test_data_after_the_closing_boundary_is_ignored_and_never_taken_as_a_photo(app, session, logged_in_client, loan_path, epilogue):
+    r = logged_in_client.post(f"{loan_path}/photos", content=WHOLE + epilogue, headers={"Content-Type": CT}, follow_redirects=False)
+    assert r.status_code in (303, 400), r.status_code
+    assert len(rows(session)) <= 1
+    files_match_rows(app, session)
+    if r.status_code == 303:
+        assert [p.key.rsplit(".", 1)[1] for p in rows(session)] == ["jpg"]
+
+
+def test_a_second_complete_form_after_the_closing_boundary_adds_no_second_photo(app, session, logged_in_client, loan_path):
+    raw = WHOLE + body(part("b.png", PNG)) + body(part("c.png", PNG))
+    r = logged_in_client.post(f"{loan_path}/photos", content=raw, headers={"Content-Type": CT}, follow_redirects=False)
+    assert r.status_code in (303, 400)
+    assert [p.key.rsplit(".", 1)[1] for p in rows(session)] in ([], ["jpg"])
+    files_match_rows(app, session)
+
+
+def test_a_photo_part_after_the_closing_boundary_is_not_read(app, session, logged_in_client, loan_path):
+    raw = body(part(None, b"x", name="note")) + part("late.jpg", JPEG)
+    r = logged_in_client.post(f"{loan_path}/photos", content=raw, headers={"Content-Type": CT}, follow_redirects=False)
+    assert r.status_code == 400  # the only photo part is behind the end of the form
+    nothing_kept(app, session)
+
+
+def test_an_endless_epilogue_after_a_good_form_is_cut_off_at_the_request_cap(app, session, logged_in_client, loan_path):
+    s = asgi_post(app, f"{loan_path}/photos", session_cookie(logged_in_client), endless(WHOLE))
+    assert s["status"] == 413 and s["pulled"] <= MAX_REQUEST_BYTES + 2 * 65536, s["pulled"]
+    nothing_kept(app, session)
+
+
+def test_a_complete_five_file_form_is_taken_and_a_cut_six_file_form_is_refused(app, session, logged_in_client, loan_path):
+    five = body(*[part(f"{i}.jpg", JPEG + bytes([i])) for i in range(5)])
+    assert logged_in_client.post(f"{loan_path}/photos", content=five, headers={"Content-Type": CT}, follow_redirects=False).status_code == 303
+    assert len(rows(session)) == 5
+    six_cut = b"".join(part(f"{i}.jpg", JPEG) for i in range(6))
+    assert logged_in_client.post(f"{loan_path}/photos", content=six_cut, headers={"Content-Type": CT}, follow_redirects=False).status_code == 400
+    assert len(rows(session)) == 5
+
+
+def test_the_reader_alone_raises_the_same_refusal_for_a_cut_body_whatever_the_chunking():
+    raw = TRUNCATED["inside the data"]
+    for chunk in (1, 5, 64 * 1024):
+        with pytest.raises(InvalidInput):
+            read(raw, chunk=chunk)
+    for chunk in (1, 5, 64 * 1024):
+        assert read(WHOLE, chunk=chunk)[0] == [JPEG]
+
+
+def test_a_signing_answer_that_is_an_empty_string_or_whitespace_is_refused_or_stays_on_the_origin():
+    for signed in ("", " "):
+        fake = Fake()
+        fake.override = lambda request, signed=signed: httpx.Response(200, json={"signedURL": signed}) if "/sign/" in request.url.path else None
+        try:
+            url = make_store(fake).url(KEY)
+        except PhotoStoreError:
+            continue
+        assert url.startswith("https://proj.supabase.co/storage/v1")
+
+
+def prod_settings(**changes):
+    values = dict(
+        env="prod",
+        secret_key="k" * 40,
+        photo_backend="supabase",
+        supabase_url="https://proj.supabase.co",
+        supabase_service_key=SERVICE_KEY,
+        supabase_bucket="photos",
+    )
+    values.update(changes)
+    return Settings(_env_file=None, **values)
+
+
+def test_prod_starts_with_a_complete_supabase_backend():
+    application = create_app(prod_settings())
+    assert isinstance(application.state.photo_store, SupabasePhotoStore)
+
+
+@pytest.mark.parametrize(
+    "changes,named",
+    [
+        ({"photo_backend": "local"}, "PHOTO_BACKEND"),
+        ({"supabase_url": ""}, "SUPABASE_URL"),
+        ({"supabase_url": "   "}, "SUPABASE_URL"),
+        ({"supabase_service_key": ""}, "SUPABASE_SERVICE_KEY"),
+        ({"supabase_service_key": "  "}, "SUPABASE_SERVICE_KEY"),
+        ({"supabase_bucket": ""}, "SUPABASE_BUCKET"),
+        ({"supabase_bucket": " "}, "SUPABASE_BUCKET"),
+        ({"secret_key": "dev"}, "SECRET_KEY"),
+        ({"secret_key": "k" * 31}, "SECRET_KEY"),
+        ({"secret_key": "dev", "photo_backend": "local"}, "SECRET_KEY"),
+        ({"secret_key": "short", "supabase_url": ""}, "SECRET_KEY"),
+    ],
+    ids=["local", "no url", "blank url", "no key", "blank key", "no bucket", "blank bucket", "default secret", "31-char secret", "default secret and local", "short secret and no url"],
+)
+def test_prod_refuses_to_start_when_any_one_photo_or_secret_setting_is_missing_and_names_only_the_setting(changes, named):
+    with pytest.raises(RuntimeError) as e:
+        create_app(prod_settings(**changes))
+    assert named in str(e.value) and SERVICE_KEY not in str(e.value) and "k" * 31 not in str(e.value)
+
+
+def test_prod_from_environment_variables_needs_the_supabase_backend_too(monkeypatch):
+    for name in ("PHOTO_BACKEND", "SUPABASE_URL", "SUPABASE_SERVICE_KEY", "SUPABASE_BUCKET"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ENV", "prod")
+    monkeypatch.setenv("SECRET_KEY", "k" * 40)
+    with pytest.raises(RuntimeError, match="PHOTO_BACKEND"):  # the default backend is local
+        create_app(Settings(_env_file=None))
+    monkeypatch.setenv("PHOTO_BACKEND", "local")
+    with pytest.raises(RuntimeError, match="PHOTO_BACKEND"):
+        create_app(Settings(_env_file=None))
+    monkeypatch.setenv("PHOTO_BACKEND", "supabase")
+    with pytest.raises(RuntimeError, match="SUPABASE_URL"):
+        create_app(Settings(_env_file=None))
+    monkeypatch.setenv("SUPABASE_URL", "https://proj.supabase.co")
+    with pytest.raises(RuntimeError, match="SUPABASE_SERVICE_KEY"):
+        create_app(Settings(_env_file=None))
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", SERVICE_KEY)
+    create_app(Settings(_env_file=None))
+
+
+def test_dev_may_still_use_either_backend_and_a_local_directory_is_not_created_by_starting(tmp_path):
+    create_app(Settings(_env_file=None, env="dev", secret_key="dev", photo_dir=str(tmp_path / "d")))
+    create_app(prod_settings(env="dev", secret_key="dev"))
+    assert not (tmp_path / "d").exists()
+
+
+def test_the_three_edited_startup_tests_still_prove_what_they_were_written_for(monkeypatch):
+    """Prod with a weak secret is refused for the secret (not hidden behind the photo rule); a strong one starts; the cookie is Secure."""
+    with pytest.raises(RuntimeError, match="SECRET_KEY"):
+        create_app(Settings(_env_file=None, env="prod", secret_key="dev", photo_backend="local"))
+    with pytest.raises(RuntimeError, match="SECRET_KEY"):
+        create_app(prod_settings(secret_key="x" * 31))
+    application = create_app(prod_settings(database_url="sqlite://"))
+    assert [m for m in application.user_middleware if "SessionMiddleware" in str(m.cls)][0].kwargs["https_only"] is True
+
+
+PHOTO_BYTES_BY_EXT = {"jpg": JPEG, "png": PNG, "webp": WEBP, "heic": HEIC}
+
+
+def test_every_successful_photo_response_is_private_and_no_store(app, session, logged_in_client, loan_path):
+    for data in PHOTO_BYTES_BY_EXT.values():
+        assert up(logged_in_client, loan_path, data).status_code == 303
+        key = rows(session)[-1].key
+        r = logged_in_client.get(f"/photos/{key}")
+        assert r.status_code == 200 and r.headers["cache-control"] == "private, no-store"
+        assert "etag" not in r.headers and "last-modified" not in r.headers and "expires" not in r.headers
+        again = logged_in_client.get(f"/photos/{key}", headers={"If-None-Match": "*", "If-Modified-Since": "Wed, 21 Oct 2037 07:28:00 GMT"})
+        assert again.status_code == 200 and again.content == data  # never answered 304 from a stale copy
+
+
+def test_a_photo_read_through_supabase_is_no_store_too(app, session, logged_in_client, loan_path, supa):
+    assert up(logged_in_client, loan_path, PNG).status_code == 303
+    [row] = rows(session)
+    r = logged_in_client.get(f"/photos/{row.key}")
+    assert r.status_code == 200 and r.headers["cache-control"] == "private, no-store"
+
+
+def test_no_other_answer_on_the_photo_path_can_be_cached_for_later(app, session, lenient, loan_path, supa):
+    """Errors and redirects on /photos/... carry no freshness lifetime and are never `public`."""
+    assert up(lenient, loan_path, JPEG).status_code == 303
+    [row] = rows(session)
+    answers = [lenient.get("/photos/" + "a" * 32 + ".jpg")]  # 404
+    supa.override = fail_all(500)
+    answers.append(lenient.get(f"/photos/{row.key}"))  # 502
+    supa.override = fail_all(404)
+    answers.append(lenient.get(f"/photos/{row.key}"))  # 404 from the store
+    answers.append(lenient.get("/photos/..%2F..%2Fapp%2Fmain.py"))  # no route
+    answers.append(TestClient(app).get(f"/photos/{row.key}", follow_redirects=False))  # anonymous
+    assert [a.status_code for a in answers] == [404, 502, 404, 404, 303]
+    for a in answers:
+        cache = a.headers.get("cache-control", "")
+        assert "max-age" not in cache and "public" not in cache and "s-maxage" not in cache, (a.status_code, cache)
+        assert "etag" not in a.headers and "expires" not in a.headers
+
+
+def test_a_head_request_cannot_be_used_to_probe_or_cache_a_photo(app, logged_in_client, loan_path):
+    key = one_photo_key(app, logged_in_client, loan_path)
+    r = logged_in_client.head(f"/photos/{key}")
+    assert r.status_code == 405 and "max-age" not in r.headers.get("cache-control", "")
