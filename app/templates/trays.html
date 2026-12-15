@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}出貨盤 - 批號追蹤 PoC{% endblock %}
+{% block content %}
+<h1>出貨盤</h1>
+<form method="get" action="/trays">
+  <p>
+    <label>出貨盤編號 <input type="search" name="q" value="{{ q }}" maxlength="50"></label>
+    <button type="submit">查詢</button>
+    {% if q %}<a href="/trays">全部</a>{% endif %}
+  </p>
+</form>
+{% if trays %}
+<table>
+  <thead><tr><th>出貨盤編號</th><th>目前所在</th><th>品項批號數</th><th>件數</th></tr></thead>
+  <tbody>
+    {% for t in trays %}
+    <tr>
+      <td><a href="/warehouses/{{ t.warehouse | urlencode }}/trays/{{ t.tray_no | urlencode }}">{{ t.tray_no }}</a></td>
+      <td>{{ t.warehouse }}</td><td>{{ t.lots }}</td><td{% if t.qty < 0 %} class="error"{% endif %}>{{ t.qty }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% elif q %}
+<p>找不到出貨盤 {{ q }}。</p>
+{% else %}
+<p>尚無出貨盤。請先到<a href="/baseline">期初</a>建立。</p>
+{% endif %}
+{% endblock %}

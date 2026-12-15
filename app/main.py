@@ -8,7 +8,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import Settings
 from app.services.errors import NotFound
-from app.web import auth_routes, inbound_routes, items_routes, warehouse_routes
+from app.web import auth_routes, baseline_routes, inbound_routes, items_routes, tray_routes, warehouse_routes
 from app.web.templating import templates
 
 BASE_DIR = Path(__file__).parent
@@ -53,7 +53,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth_routes.router)
     app.include_router(items_routes.router)
     app.include_router(inbound_routes.router)
+    app.include_router(baseline_routes.router)
     app.include_router(warehouse_routes.router)
+    app.include_router(tray_routes.router)
     return app
 
 
