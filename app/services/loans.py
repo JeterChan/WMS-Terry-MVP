@@ -57,12 +57,17 @@ def add_loan_scan(
     """
     _require_draft(loan)
     item_code = documents.scan_item(repos, scan, reason).code
-    for line in loan.lines:
-        if line.source == "prefill" and (line.item_code, line.lot) == (item_code, scan.data.lot):
+    candidates = [
+        line
+        for line in loan.lines
+        if line.source == "prefill" and (line.item_code, line.lot) == (item_code, scan.data.lot)
+    ]
+    if candidates:
+        documents.lock_draft(repos, loan)  # a confirmation counts only while the loan is a draft
+        for line in candidates:
             if repos.documents.confirm_one(line):
                 repos.commit()
                 return line
-    repos.documents.refresh(loan)  # a concurrent submit must not be missed by a stale status
     return documents.add_line(repos, loan, scan, reason=reason)
 
 
@@ -71,17 +76,19 @@ def submit_loan(repos: Repositories, loan: Document, user: User) -> None:
     if loan.kind != "loan":
         raise InvalidInput(f"不支援送出 {loan.kind} 單據")
     _require_draft(loan)
-    if not loan.lines:
-        raise EmptyDocument("單據沒有任何行，不能送出")
     # Loans of one tray may be submitted at the same moment from different drafts. Queue them on the
-    # company warehouses first, so the "tray is at a hospital" check below sees every earlier submit.
-    repos.warehouses.lock([w.code for w in inventory.warehouses(repos, "company")])
+    # company warehouses first, so the "tray is at a hospital" check below sees every earlier submit;
+    # then queue on this loan, so its lines cannot change while they are shipped.
     try:
+        repos.warehouses.lock([w.code for w in inventory.warehouses(repos, "company")])
+        documents.lock_draft(repos, loan)
+        if not loan.lines:
+            raise EmptyDocument("單據沒有任何行，不能送出")
         _refuse_if_at_hospital(repos, loan.tray_no)
         if not repos.documents.mark_submitted(loan, utcnow()):
             raise AlreadySubmitted("單據已送出")
-    except (TrayAtHospital, AlreadySubmitted):
-        repos.rollback()  # let go of the lock; nothing was written
+    except (TrayAtHospital, AlreadySubmitted, EmptyDocument):
+        repos.rollback()  # let go of the locks; nothing was written
         raise
     inventory.post(
         repos,

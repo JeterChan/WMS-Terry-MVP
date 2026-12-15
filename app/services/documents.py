@@ -120,6 +120,18 @@ def _require_draft(doc: Document) -> None:
         raise AlreadySubmitted("單據已送出，不能再修改")
 
 
+def lock_draft(repos: Repositories, doc: Document) -> None:
+    """Serialise on the document before writing to it: refuse when it is no longer a draft.
+
+    Every write to a draft (add or confirm a line, edit, delete) and the submit take this lock, so a
+    write is either part of what the submit moves or is refused; the lock lasts until the caller
+    commits. On refusal the transaction is rolled back and the lock released.
+    """
+    if not repos.documents.lock_draft(doc):
+        repos.rollback()
+        raise AlreadySubmitted("單據已送出，不能再修改")
+
+
 def _clean_reason(reason: str | None) -> str | None:
     reason = (reason or "").strip()
     if has_control_chars(reason):
@@ -153,6 +165,7 @@ def add_line(
     inventory.check_qty(qty)
     reason = _clean_reason(reason)
     item = scan_item(repos, scan, reason)
+    lock_draft(repos, doc)
     line = repos.documents.add_line(
         DocumentLine(
             document=doc,
@@ -189,15 +202,27 @@ def _require_editable(line: DocumentLine) -> None:
         raise InvalidInput("帶入行不能修改或刪除")
 
 
+def _lock_line(repos: Repositories, line: DocumentLine) -> DocumentLine:
+    """Lock the line's draft document and reload the line; NotFound if another request deleted it."""
+    line_id = line.id
+    lock_draft(repos, line.document)
+    fresh = repos.documents.get_line(line_id)
+    if fresh is None:
+        repos.rollback()
+        raise NotFound("找不到單據行")
+    return fresh
+
+
 def set_qty(repos: Repositories, line: DocumentLine, qty: int) -> None:
     _require_editable(line)
-    line.qty = inventory.check_qty(qty)
+    qty = inventory.check_qty(qty)
+    _lock_line(repos, line).qty = qty
     repos.commit()
 
 
 def delete_line(repos: Repositories, line: DocumentLine) -> None:
     _require_editable(line)
-    repos.documents.delete_line(line)
+    repos.documents.delete_line(_lock_line(repos, line))
     repos.commit()
 
 
@@ -210,9 +235,12 @@ def submit_simple(repos: Repositories, doc: Document, user: User) -> None:
     if doc.kind not in ("inbound", "baseline"):
         raise InvalidInput(f"不支援送出 {doc.kind} 單據")
     _require_draft(doc)
+    lock_draft(repos, doc)  # from here on the lines cannot change under us
     if not doc.lines:
+        repos.rollback()
         raise EmptyDocument("單據沒有任何掃描行，不能送出")
     if not repos.documents.mark_submitted(doc, utcnow()):
+        repos.rollback()
         raise AlreadySubmitted("單據已送出")
     inventory.post(
         repos,
