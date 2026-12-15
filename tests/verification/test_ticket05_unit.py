@@ -435,7 +435,6 @@ def test_the_tray_content_function_only_serves_company_warehouses_and_sane_tray_
     for bad_wh in (
         "冠亞倉",
         "天誠倉",
-        "林口長庚",
         "已使用",
         "期初",
         "不存在",
@@ -1849,7 +1848,7 @@ def test_the_tray_route_takes_the_number_from_the_path_or_from_no(web, master):
         r = web.get(base, params={"no": bad})
         assert r.status_code == 404, (bad, r.status_code)
     assert web.get(base).status_code == 404
-    assert web.get("/warehouses/林口長庚/trays/", params={"no": "S1"}).status_code == 404
+    assert web.get("/warehouses/冠亞倉/trays/", params={"no": "S1"}).status_code == 404  # hospitals are served since #6
     assert web.get("/warehouses/不存在/trays/", params={"no": "S1"}).status_code == 404
     anon = TestClient(web.app, raise_server_exceptions=False)
     r = anon.get(base, params={"no": ".."}, follow_redirects=False)

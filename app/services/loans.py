@@ -1,0 +1,105 @@
+"""Loans (借出單): one 出貨盤 shipped once from a company warehouse to a hospital warehouse."""
+
+from app.models import Document, DocumentLine, User, utcnow
+from app.repositories import Repositories
+from app.services import documents, inventory
+from app.services.catalog import ScanResult
+from app.services.errors import AlreadySubmitted, EmptyDocument, InvalidInput, TrayAtHospital
+from app.services.inventory import MoveSpec
+
+
+def _require_draft(loan: Document) -> None:
+    if loan.status != "draft":
+        raise AlreadySubmitted("單據已送出，不能再修改")
+
+
+def _refuse_if_at_hospital(repos: Repositories, tray_no: str) -> None:
+    """A tray still holding stock in a hospital warehouse is out on loan and cannot go out again."""
+    at = [
+        h.code
+        for h in inventory.warehouses(repos, "hospital")
+        if any(b.qty > 0 for b in inventory.content(repos, h.code, tray_no))
+    ]
+    if at:
+        raise TrayAtHospital(tray_no, "、".join(at))
+
+
+def start_loan(repos: Repositories, from_wh: str, to_wh: str, tray_no: str, user: User) -> Document:
+    """New loan for one tray; its lines start as what the tray holds in the company warehouse now."""
+    tray_no = inventory.clean_tray_no(tray_no)
+    documents.check_route(repos, "loan", from_wh, to_wh)
+    _refuse_if_at_hospital(repos, tray_no)
+    doc = documents.create_document(repos, "loan", from_wh, to_wh, user, tray_no=tray_no, commit=False)
+    for b in inventory.tray_content(repos, from_wh, doc.tray_no):
+        if b.qty > 0:
+            repos.documents.add_line(
+                DocumentLine(
+                    document=doc,
+                    item_code=b.item_code,
+                    lot=b.lot,
+                    mfg_date=b.mfg_date,
+                    exp_date=b.exp_date,
+                    qty=b.qty,
+                    source="prefill",
+                )
+            )
+    repos.commit()
+    return doc
+
+
+def add_loan_scan(
+    repos: Repositories, loan: Document, scan: ScanResult, *, reason: str | None = None
+) -> DocumentLine:
+    """Take one scanned piece into a loan.
+
+    A piece of a prefilled item+lot that is not fully confirmed yet only raises that line's
+    confirmed count; anything else becomes a new line taken from loose stock.
+    """
+    _require_draft(loan)
+    item_code = documents.scan_item(repos, scan, reason).code
+    for line in loan.lines:
+        if line.source == "prefill" and (line.item_code, line.lot) == (item_code, scan.data.lot):
+            if repos.documents.confirm_one(line):
+                return line
+    repos.documents.refresh(loan)  # a concurrent submit must not be missed by a stale status
+    return documents.add_line(repos, loan, scan, reason=reason)
+
+
+def submit_loan(repos: Repositories, loan: Document, user: User) -> None:
+    """Lock the loan and move every line from the company warehouse to the hospital warehouse."""
+    if loan.kind != "loan":
+        raise InvalidInput(f"不支援送出 {loan.kind} 單據")
+    _require_draft(loan)
+    if not loan.lines:
+        raise EmptyDocument("單據沒有任何行，不能送出")
+    _refuse_if_at_hospital(repos, loan.tray_no)
+    if not repos.documents.mark_submitted(loan, utcnow()):
+        raise AlreadySubmitted("單據已送出")
+    inventory.post(
+        repos,
+        document=loan,
+        specs=[
+            MoveSpec(
+                line.item_code,
+                line.lot,
+                line.mfg_date,
+                line.exp_date,
+                line.qty,
+                (loan.from_wh, loan.tray_no if line.source == "prefill" else line.source_tray),
+                (loan.to_wh, loan.tray_no),
+            )
+            for line in loan.lines
+        ],
+        user=user,
+    )
+    repos.commit()
+
+
+def open_loans(repos: Repositories) -> list[Document]:
+    """Submitted loans whose tray has not been returned yet (the loan list)."""
+    return repos.documents.open_loans()
+
+
+def draft_loans(repos: Repositories) -> list[Document]:
+    """Loans still being prepared."""
+    return repos.documents.list("loan", status="draft")
