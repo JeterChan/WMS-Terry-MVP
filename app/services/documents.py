@@ -3,6 +3,7 @@
 from app.models import Document, DocumentLine, Item, User, utcnow
 from app.repositories import Repositories
 from app.seed import OPENING
+from app.services.reasons import MAX_REASON_LENGTH, clean_reason  # noqa: F401  (re-exported)
 from app.textutil import has_control_chars
 from app.services import inventory
 from app.services import catalog
@@ -28,8 +29,6 @@ ROUTES = {
 
 # Kinds that move loose stock only: they must never carry a tray number.
 NO_TRAY_KINDS = ("inbound", "exchange_out")
-
-MAX_REASON_LENGTH = 500
 
 
 def paired_company(repos: Repositories, supplier_code: str) -> str:
@@ -130,15 +129,6 @@ def lock_draft(repos: Repositories, doc: Document) -> None:
     if not repos.documents.lock_draft(doc):
         repos.rollback()
         raise AlreadySubmitted("單據已送出，不能再修改")
-
-
-def clean_reason(reason: str | None) -> str | None:
-    reason = (reason or "").strip()
-    if has_control_chars(reason):
-        raise InvalidInput("原因不可包含控制字元")
-    if len(reason) > MAX_REASON_LENGTH:
-        raise InvalidInput(f"原因不可超過 {MAX_REASON_LENGTH} 字")
-    return reason or None
 
 
 def scan_item(repos: Repositories, scan: ScanResult, reason: str | None) -> Item:

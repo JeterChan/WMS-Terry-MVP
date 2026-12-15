@@ -12,5 +12,11 @@
       <input name="source_tray" value="{{ source_tray }}" maxlength="50" size="20">
     </label>
   </p>
+  <script>
+    {# Enter after typing a source tray hands the keyboard back to the scan box, ready for the gun. #}
+    document.querySelector('input[name=source_tray]').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); document.querySelector('input[name=raw]').focus(); }
+    });
+  </script>
   {% endif %}
 </form>

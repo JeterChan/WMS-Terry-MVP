@@ -114,6 +114,9 @@ def fresh_server(tmp_path):
 # ----------------------------------------------------------------- page helpers
 
 
+REMOVE_CELL = "效期換貨\n破損\n挪到其他出貨盤\n其他\n 移出此件"  # #7: the 移出此件 control in a prefilled row
+
+
 def login(page: Page, base: str):
     page.goto(base + "/login")
     page.fill("input[name=username]", USERNAME)
@@ -293,7 +296,7 @@ def test_full_loan_journey_with_a_scanner_gun(page: Page, fresh_server):
             "帶入",
             "0 / 2",
             "",
-            "",
+            REMOVE_CELL,
         ],
         [
             "A1001",
@@ -305,10 +308,12 @@ def test_full_loan_journey_with_a_scanner_gun(page: Page, fresh_server):
             "帶入",
             "0 / 1",
             "",
-            "",
+            REMOVE_CELL,
         ],
     ]
-    expect(page.locator("table tbody tr button")).to_have_count(0)
+    # #7: the only control on a prefilled line is 移出此件 (reason list + button); no quantity edit or delete
+    expect(page.locator("table tbody tr button")).to_have_count(2)
+    expect(page.locator("table tbody tr button", has_text="移出此件")).to_have_count(2)
     expect(page.locator("table tbody tr input")).to_have_count(0)
 
     # --- a second draft for the same tray is fine while it is still in the company warehouse

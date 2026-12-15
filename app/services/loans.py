@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from app.models import Document, DocumentLine, User, utcnow
 from app.repositories import LotBalance, Repositories
 from app.services import documents, inventory
+from app.services.reasons import clean_reason
 from app.services.catalog import ScanResult
 from app.services.errors import (
     AlreadySubmitted,
@@ -121,7 +122,7 @@ def add_loan_scan(
     """
     _require_draft(loan)
     source_tray = _clean_source_tray(loan, source_tray)
-    expiry_reason = documents.clean_reason(expiry_reason)
+    expiry_reason = clean_reason(expiry_reason)
     if expiry_warning(scan.data.exp_date, today or taipei_today()):
         if expiry_reason is None:
             raise ExpiryReasonRequired("效期剩不到一年，請填原因")
