@@ -21,7 +21,9 @@ _SUPPORTED = set(_FIXED) | _VARIABLE
 _MAX_QTY_DIGITS = 8
 
 _SYMBOLOGY_PREFIX = re.compile(r"^\][A-Za-z][0-9A-Za-z]")
-_BRACKETED = re.compile(r"\((\d{2})\)([^(]*)")
+# Control characters never belong in a lot number (PostgreSQL also refuses NUL in text).
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_AI_OPEN = re.compile(r"\s*\((\d+)\)")
 
 
 class GS1Error(ValueError):
@@ -38,11 +40,18 @@ class GS1Data:
 
 
 def _fields_from_brackets(text: str) -> dict[str, str]:
-    if not text.startswith("("):
-        raise GS1Error("無法辨識條碼格式")
+    """Read `(AI)value` groups; the whole text must be consumed by supported groups."""
     fields: dict[str, str] = {}
-    for ai, value in _BRACKETED.findall(text):
-        _store(fields, ai, value.strip().strip(GROUP_SEPARATOR).strip())
+    pos = 0
+    while pos < len(text):
+        opening = _AI_OPEN.match(text, pos)
+        if opening is None:
+            raise GS1Error("無法辨識條碼格式")
+        pos = opening.end()
+        end = text.find("(", pos)
+        end = len(text) if end == -1 else end
+        _store(fields, opening.group(1), text[pos:end].strip().strip(GROUP_SEPARATOR).strip())
+        pos = end
     return fields
 
 
@@ -79,6 +88,8 @@ def _store(fields: dict[str, str], ai: str, value: str) -> None:
         raise GS1Error(f"條碼欄位 ({ai}) 重複")
     if not value:
         raise GS1Error(f"條碼欄位 ({ai}) 是空的")
+    if _CONTROL.search(value):
+        raise GS1Error("條碼含有控制字元")
     fields[ai] = value
 
 

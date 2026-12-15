@@ -6,6 +6,7 @@ from datetime import date
 from app.models import Document, Movement, User, Warehouse
 from app.repositories import ANY_TRAY, AnyTray, LotBalance, Repositories
 from app.services.errors import InvalidInput, NotFound
+from app.textutil import has_control_chars
 
 Location = tuple[str, str | None]  # (warehouse code, tray number or None)
 
@@ -59,7 +60,7 @@ def warehouses(repos: Repositories, kind: str) -> list[Warehouse]:
 
 def company_warehouse_content(repos: Repositories, code: str) -> list[LotBalance]:
     """Content page data for a company warehouse (NotFound for anything else)."""
-    warehouse = repos.warehouses.get(code)
+    warehouse = None if has_control_chars(code) else repos.warehouses.get(code)
     if warehouse is None or warehouse.kind != "company":
         raise NotFound(f"找不到公司倉庫 {code}")
     return content(repos, code)

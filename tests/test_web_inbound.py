@@ -254,12 +254,12 @@ def test_an_empty_document_cannot_be_submitted(logged_in_client, repos):
 
 def test_output_is_escaped(logged_in_client, repos, master):
     path = create(logged_in_client)
-    evil = f"(01){GTIN}(10)<script>alert(1)</script>"
+    evil = f"(01){GTIN}(10)<script>alert`1`</script>"
     r = scan(logged_in_client, path, evil)
-    assert "<script>alert(1)</script>" not in r.text and "&lt;script&gt;" in r.text
+    assert "<script>alert`1`</script>" not in r.text and "&lt;script&gt;" in r.text
     logged_in_client.post(f"{path}/unregistered", data={"raw": evil, "reason": "<img src=x onerror=1>"})
     page = logged_in_client.get(path).text
-    assert "<script>alert(1)</script>" not in page and "<img src=x" not in page
+    assert "<script>alert`1`</script>" not in page and "<img src=x" not in page
 
 
 # --------------------------------------------------------------------------- warehouse content
@@ -300,3 +300,19 @@ def test_negative_quantities_are_shown_not_hidden(logged_in_client, repos, bound
     )
     repos.commit()
     assert "-2" in logged_in_client.get("/warehouses/冠亞暫存倉").text
+
+
+def test_bind_on_a_submitted_document_is_refused_and_binds_nothing(logged_in_client, repos, bound_item, master):
+    path = create(logged_in_client)
+    scan(logged_in_client, path, label("L1"))
+    logged_in_client.post(f"{path}/submit")
+    r = logged_in_client.post(f"{path}/bind", data={"raw": label("L2", "00000000000017"), "item_code": "A2"})
+    assert r.status_code == 409
+    assert repos.gtins.get("00000000000017") is None
+
+
+def test_control_characters_in_a_reason_are_a_400(logged_in_client, repos, master):
+    path = create(logged_in_client)
+    r = logged_in_client.post(f"{path}/unregistered", data={"raw": LABEL, "reason": "a\x00b"})
+    assert r.status_code == 400 and "控制字元" in r.text
+    assert documents.get_document(repos, int(path.rsplit("/", 1)[1]), "inbound").lines == []

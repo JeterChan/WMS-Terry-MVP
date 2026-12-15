@@ -1,4 +1,5 @@
 from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import Item
@@ -40,11 +41,19 @@ class ItemRepo:
         return False
 
     def get_or_create_unregistered(self, gtin: str) -> Item:
-        """The 未建檔品項 placeholder for a GTIN that is not in the master (UNREG-<GTIN>)."""
+        """The 未建檔品項 placeholder for a GTIN that is not in the master (UNREG-<GTIN>).
+
+        If a concurrent request creates it first, that one is returned. The session is rolled
+        back in that case, so call this before staging other changes (add_line does).
+        """
         code = f"UNREG-{gtin}"
         item = self.get(code)
         if item is None:
             item = Item(code=code, name="未建檔品項", spec="", registered=False)
             self.session.add(item)
-            self.session.flush()
+            try:
+                self.session.flush()
+            except IntegrityError:
+                self.session.rollback()
+                item = self.get(code)
         return item

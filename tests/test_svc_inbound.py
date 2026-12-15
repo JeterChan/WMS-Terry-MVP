@@ -224,3 +224,43 @@ def test_create_inbound_defaults_to_the_paired_company_warehouse(repos, user):
     assert documents.create_inbound(repos, "天誠倉", "", user).to_wh == "天誠寄存倉"
     changed = documents.create_inbound(repos, "天誠倉", "冠亞暫存倉", user)
     assert changed.to_wh == "冠亞暫存倉" and changed.pairing_overridden
+
+
+@pytest.mark.parametrize("bad", ["a\x00b", "a\tb", "a\nb", "a\x7fb"])
+def test_control_characters_in_a_reason_are_refused(repos, user, bad):
+    doc = new_inbound(repos, user)
+    unbound = resolve_unbound(repos)
+    with pytest.raises(InvalidInput, match="控制字元"):
+        documents.add_line(repos, doc, unbound, reason=bad)
+    assert doc.lines == []
+
+
+def resolve_unbound(repos):
+    from app.services.catalog import resolve_scan
+
+    return resolve_scan(repos, "(01)04719886972191(10)L1")
+
+
+def test_bind_and_add_refuses_a_submitted_document_before_binding(repos, user, bound_item, scan):
+    from app.services.catalog import EcRow, import_items
+
+    import_items(repos, [EcRow("A2", "骨板", "", {})])
+    doc = new_inbound(repos, user)
+    documents.add_line(repos, doc, scan("L1"))
+    documents.submit_simple(repos, doc, user)
+    with pytest.raises(AlreadySubmitted):
+        documents.bind_and_add_line(repos, doc, "(01)00000000000017(10)L1", "A2", user)
+    assert repos.gtins.get("00000000000017") is None
+
+
+def test_search_ignores_control_characters(repos, bound_item):
+    from app.services.catalog import search_items
+
+    assert [i.code for i in search_items(repos, "A\x001")] == ["A1"]
+
+
+def test_bind_with_a_control_character_in_the_item_code_is_not_found(repos, user, bound_item):
+    from app.services.catalog import bind_gtin
+
+    with pytest.raises(NotFound):
+        bind_gtin(repos, "00000000000017", "A1\x00", user)

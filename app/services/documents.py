@@ -2,7 +2,9 @@
 
 from app.models import Document, DocumentLine, User, utcnow
 from app.repositories import Repositories
+from app.textutil import has_control_chars
 from app.services import inventory
+from app.services import catalog
 from app.services.catalog import ScanResult
 from app.services.errors import (
     AlreadySubmitted,
@@ -24,7 +26,7 @@ MAX_REASON_LENGTH = 500
 
 def paired_company(repos: Repositories, supplier_code: str) -> str:
     """The company warehouse paired with a supplier warehouse."""
-    supplier = repos.warehouses.get(supplier_code)
+    supplier = None if has_control_chars(supplier_code) else repos.warehouses.get(supplier_code)
     if supplier is None or supplier.kind != "supplier" or not supplier.paired_with:
         raise InvalidInput(f"{supplier_code} 不是有配對公司倉庫的原廠倉")
     return supplier.paired_with
@@ -44,21 +46,23 @@ def create_document(
         raise InvalidInput(f"未知的單據類型 {kind}")
     if kind in ROUTES:
         for code, expected in zip((from_wh, to_wh), ROUTES[kind]):
-            warehouse = repos.warehouses.get(code)
+            warehouse = None if has_control_chars(code) else repos.warehouses.get(code)
             if warehouse is None or warehouse.kind != expected:
                 raise InvalidInput(f"倉庫 {code} 不適用於此單據")
     overridden = kind == "inbound" and to_wh != paired_company(repos, from_wh)
-    doc = repos.documents.add(
-        Document(
+    user_id = user.id
+    doc = repos.documents.add_numbered(
+        kind,
+        lambda seq: Document(
             kind=kind,
-            number=f"{PREFIX[kind]}-{repos.documents.next_seq(kind):04d}",
+            number=f"{PREFIX[kind]}-{seq:04d}",
             from_wh=from_wh,
             to_wh=to_wh,
             tray_no=tray_no,
             loan_id=loan_id,
             pairing_overridden=overridden,
-            created_by=user.id,
-        )
+            created_by=user_id,
+        ),
     )
     repos.commit()
     return doc
@@ -94,6 +98,8 @@ def _require_draft(doc: Document) -> None:
 
 def _clean_reason(reason: str | None) -> str | None:
     reason = (reason or "").strip()
+    if has_control_chars(reason):
+        raise InvalidInput("原因不可包含控制字元")
     if len(reason) > MAX_REASON_LENGTH:
         raise InvalidInput(f"原因不可超過 {MAX_REASON_LENGTH} 字")
     return reason or None
@@ -133,6 +139,15 @@ def add_line(
     )
     repos.commit()
     return line
+
+
+def bind_and_add_line(
+    repos: Repositories, doc: Document, raw: str, item_code: str, user: User
+) -> DocumentLine:
+    """Bind the scan's GTIN to an item, then add the scan as a line; a locked document binds nothing."""
+    _require_draft(doc)
+    catalog.bind_gtin(repos, catalog.resolve_scan(repos, raw).data.gtin, item_code, user)
+    return add_line(repos, doc, catalog.resolve_scan(repos, raw))
 
 
 def set_qty(repos: Repositories, line: DocumentLine, qty: int) -> None:

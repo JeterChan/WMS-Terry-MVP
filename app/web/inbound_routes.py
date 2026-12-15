@@ -170,8 +170,7 @@ def bind_and_add(
     repos = Repositories(session)
     doc = documents.get_document(repos, doc_id, KIND)
     try:
-        catalog.bind_gtin(repos, catalog.resolve_scan(repos, raw).data.gtin, item_code, user)
-        documents.add_line(repos, doc, catalog.resolve_scan(repos, raw))
+        documents.bind_and_add_line(repos, doc, raw, item_code, user)
     except HANDLED as e:
         return _detail_page(request, repos, user, doc, status_code=_status_of(e), error=str(e), pending=raw)
     return _back(doc)

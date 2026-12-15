@@ -100,3 +100,42 @@ def test_error_messages_are_user_facing_chinese():
         parse_gs1("(10)25M145")
     with pytest.raises(GS1Error, match="不支援"):
         parse_gs1("(99)x")
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "(01)04719886972191(10)AB\x00CD",
+        "0104719886972191" + "10AB\x00CD",
+        "(01)04719886972191(10)AB\tCD",
+        "(01)04719886972191(10)AB\nCD",
+        "(01)04719886972191(10)AB\x7fCD",
+    ],
+)
+def test_control_characters_are_refused(raw):
+    with pytest.raises(GS1Error, match="控制字元"):
+        parse_gs1(raw)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "(01)04719886972191(240)X",
+        "(01)04719886972191(3103)000500",
+        "(01)04719886972191(10)AB(C)D",
+        "(01)04719886972191(10)L1(",
+        "(01)04719886972191 (ABC)",
+    ],
+)
+def test_bracketed_text_must_be_fully_understood(raw):
+    with pytest.raises(GS1Error):
+        parse_gs1(raw)
+
+
+def test_a_leading_control_character_is_refused():
+    with pytest.raises(GS1Error):
+        parse_gs1("\x0001" + "04719886972191")
+
+
+def test_line_breaks_between_bracketed_groups_are_fine():
+    assert parse_gs1("(01)04719886972191\r\n(11)260204\n(10)25M145") == SAMPLE
