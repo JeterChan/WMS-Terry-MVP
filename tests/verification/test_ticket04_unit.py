@@ -1941,3 +1941,488 @@ def test_scans_into_one_document_from_two_devices_all_land(filedb):
         assert (
             len(documents.get_document(Repositories(s), doc_id, "inbound").lines) == 20
         )
+
+
+# =============================================================== re-verification after d6f3a26
+
+CONTROL_CHARS = [
+    chr(c) for c in list(range(0x00, 0x20)) + [0x7F] + list(range(0x80, 0xA0))
+]
+# whitespace / separators that are trimmed at the edges of a value; inside a value they are control chars too
+INNER_CONTROL = [c for c in CONTROL_CHARS if c != "\x1d"]
+
+
+@pytest.mark.parametrize("ch", INNER_CONTROL, ids=lambda c: f"U+{ord(c):04X}")
+def test_a_control_character_inside_a_lot_is_refused_in_both_forms(ch):
+    for raw in (
+        f"(01){GTIN}(10)AB{ch}CD",
+        f"(01){GTIN}(10)AB{ch}CD(17)271231",
+        f"01{GTIN}10AB{ch}CD",
+    ):
+        with pytest.raises(GS1Error) as e:
+            parse_gs1(raw)
+        assert CJK.search(str(e.value))
+
+
+@pytest.mark.parametrize(
+    "ch",
+    ["\x1d", "\n", "\r", "\t", " ", "\x0b", "\x0c", "\x1c", "\x1e", "\x1f", "\x85"],
+)
+def test_whitespace_style_characters_at_the_edges_of_a_scan_are_still_trimmed(ch):
+    for raw in (
+        f"{ch}(01){GTIN}(10)AB{ch}",
+        f"{ch}01{GTIN}10AB{ch}",
+        f"]C1{ch}(01){GTIN}(10)AB{ch}",
+    ):
+        try:
+            data = parse_gs1(raw)
+        except GS1Error:
+            continue  # refusing a stray edge character is also acceptable; accepting must be exact
+        assert (data.gtin, data.lot) == (GTIN, "AB")
+
+
+def test_a_control_character_in_any_field_is_a_clean_gs1_error():
+    for ch in INNER_CONTROL:
+        for raw in (
+            f"(01){GTIN[:7]}{ch}{GTIN[7:]}(10)A",
+            f"(01){GTIN}(11)2602{ch}4(10)A",
+            f"(01){GTIN}(17)26{ch}204",
+            f"(01){GTIN}(10)A(30)1{ch}",
+            f"(0{ch}1){GTIN}",
+            f"(01){GTIN}{ch}(10)A",
+        ):
+            try:
+                parse_gs1(raw)
+            except GS1Error:
+                pass
+
+
+def test_fuzz_with_control_characters_never_stores_one_and_never_crashes():
+    rng = random.Random(7)
+    pool = CONTROL_CHARS + list("()AB 0123456789") + ["]C1", "01", "10", "17"]
+    bases = [
+        REAL_LABEL,
+        "0104719886972191112602041025M145",
+        f"(01){GTIN}(10)L1(17)271231(30)3",
+    ]
+    for _ in range(6000):
+        chars = list(rng.choice(bases))
+        for _ in range(rng.randint(1, 4)):
+            pos = rng.randrange(len(chars) + 1)
+            chars.insert(pos, rng.choice(pool))
+        try:
+            data = parse_gs1("".join(chars))
+        except GS1Error:
+            continue
+        _assert_parse_invariants(data)
+        assert not any(c in (data.lot or "") for c in CONTROL_CHARS), repr(data.lot)
+
+
+@pytest.mark.parametrize("ch", INNER_CONTROL, ids=lambda c: f"U+{ord(c):04X}")
+def test_a_control_character_inside_a_reason_is_a_400_and_stores_nothing(
+    web, repos, master, ch
+):
+    path = create(web)
+    r = web.post(
+        f"{path}/unregistered", data={"raw": REAL_LABEL, "reason": f"bad{ch}reason"}
+    )
+    assert r.status_code == 400 and CJK.search(
+        re.search(r'class="error">(.*?)<', r.text).group(1)
+    )
+    assert doc_of(repos, path).lines == [] and repos.items.get(f"UNREG-{GTIN}") is None
+
+
+@pytest.mark.parametrize("ch", ["\x00", "\x1f", "\x7f", "\x85"])
+def test_control_characters_in_the_service_reason_and_warehouse_names(
+    repos, user, scan, ch
+):
+    doc = new_inbound(repos, user)
+    with pytest.raises(InvalidInput):
+        documents.add_line(repos, doc, scan("L1"), reason=f"a{ch}b")
+    for supplier, company in (
+        (f"冠亞倉{ch}", None),
+        ("冠亞倉", f"冠亞暫存倉{ch}"),
+        (ch, None),
+    ):
+        with pytest.raises(InvalidInput):
+            documents.create_inbound(repos, supplier, company, user)
+    with pytest.raises(NotFound):
+        inventory.company_warehouse_content(repos, f"冠亞暫存倉{ch}")
+    assert doc.lines == [] and len(documents.list_documents(repos, "inbound")) == 1
+
+
+def test_control_characters_in_form_fields_and_paths_never_crash_the_pages(
+    web, repos, master
+):
+    path = create(web)
+    for ch in ("\x00", "\x1b", "\x7f", "\x85"):
+        assert (
+            web.post(
+                "/inbound", data={"from_wh": f"冠亞倉{ch}", "to_wh": ""}
+            ).status_code
+            == 400
+        )
+        assert (
+            web.post(
+                "/inbound", data={"from_wh": "冠亞倉", "to_wh": f"天誠寄存倉{ch}"}
+            ).status_code
+            == 400
+        )
+        assert web.post(
+            f"{path}/bind", data={"raw": REAL_LABEL, "item_code": f"A1{ch}"}
+        ).status_code in (400, 404)
+        assert web.post(f"{path}/lines/1/qty", data={"qty": f"1{ch}"}).status_code in (
+            400,
+            404,
+        )
+        assert (
+            web.get(
+                "/warehouses/"
+                + __import__("urllib.parse").parse.quote(f"冠亞暫存倉{ch}")
+            ).status_code
+            == 404
+        )
+        assert (
+            web.get(path, params={"q": f"脊{ch}椎", "pending": REAL_LABEL}).status_code
+            == 200
+        )
+    assert (
+        repos.gtins.get(GTIN) is None
+        and len(documents.list_documents(repos, "inbound")) == 1
+    )
+
+
+def test_item_search_ignores_control_characters_in_the_query(web, repos, master):
+    path = create(web)
+    clean = web.get(path, params={"pending": REAL_LABEL, "q": "骨板"}).text
+    dirty = web.get(path, params={"pending": REAL_LABEL, "q": "骨\x00板\x1b"}).text
+    assert (
+        'name="item_code" value="A2"' in clean
+        and 'name="item_code" value="A2"' in dirty
+    )
+    assert 'value="A1"' not in dirty
+
+
+# ---- the bind request honours the draft lock
+
+
+def test_bind_and_add_line_on_a_submitted_document_binds_nothing(
+    repos, user, master, scan
+):
+    doc = new_inbound(repos, user)
+    documents.add_line(repos, doc, scan("L1", gtin=GTIN2), reason="r")
+    documents.submit_simple(repos, doc, user)
+    with pytest.raises(AlreadySubmitted):
+        documents.bind_and_add_line(repos, doc, label("L2"), "A1", user)
+    assert repos.gtins.get(GTIN) is None and repos.gtins.for_item("A1") is None
+    assert len(doc.lines) == 1
+
+
+def test_bind_and_add_line_binds_then_adds_and_a_conflict_adds_no_line(
+    repos, user, master
+):
+    doc = new_inbound(repos, user)
+    line = documents.bind_and_add_line(repos, doc, label("L1"), "A1", user)
+    assert (line.item_code, line.lot, line.qty) == ("A1", "L1", 1)
+    assert repos.gtins.get(GTIN).item_code == "A1"
+    with pytest.raises(GtinConflict):
+        documents.bind_and_add_line(
+            repos, doc, label("L2"), "A2", user
+        )  # GTIN already on A1
+    with pytest.raises(GtinConflict):
+        documents.bind_and_add_line(
+            repos, doc, label("L2", gtin=GTIN2), "A1", user
+        )  # A1 already has a GTIN
+    with pytest.raises(NotFound):
+        documents.bind_and_add_line(repos, doc, label("L2", gtin=GTIN2), "NOPE", user)
+    with pytest.raises(GS1Error):
+        documents.bind_and_add_line(repos, doc, "garbage", "A2", user)
+    assert (
+        len(doc.lines) == 1
+        and repos.gtins.get(GTIN2) is None
+        and repos.gtins.for_item("A2") is None
+    )
+
+
+def test_binding_the_same_pair_again_is_idempotent_and_adds_the_line(
+    repos, user, master
+):
+    doc = new_inbound(repos, user)
+    documents.bind_and_add_line(repos, doc, label("L1"), "A1", user)
+    documents.bind_and_add_line(repos, doc, label("L2"), "A1", user)
+    assert [ln.lot for ln in doc.lines] == ["L1", "L2"]
+
+
+def test_bind_over_http_on_a_submitted_document_is_409_and_creates_no_binding(
+    web, repos, master
+):
+    path = create(web)
+    web.post(f"{path}/unregistered", data={"raw": label("L1"), "reason": "r"})
+    web.post(f"{path}/submit")
+    for gtin, code in ((GTIN2, "A1"), ("01234567890128", "A2")):
+        r = web.post(
+            f"{path}/bind", data={"raw": label("L2", gtin=gtin), "item_code": code}
+        )
+        assert r.status_code == 409 and CJK.search(
+            re.search(r'class="error">(.*?)<', r.text).group(1)
+        )
+    assert repos.gtins.get(GTIN2) is None and repos.gtins.get("01234567890128") is None
+    assert repos.gtins.for_item("A1") is None and repos.gtins.for_item("A2") is None
+    assert len(doc_of(repos, path).lines) == 1
+    assert stock(repos) == {(f"UNREG-{GTIN}", "L1"): 1}
+
+
+def test_a_bind_after_a_concurrent_submit_binds_nothing_either(filedb, monkeypatch):
+    """The page was a draft when loaded; the other tab submitted before the bind arrived."""
+    with filedb.maker() as s:
+        repos = Repositories(s)
+        user = s.get(User, filedb.user_id)
+        doc_id = documents.create_inbound(repos, "冠亞倉", None, user).id
+        documents.add_line(
+            repos,
+            documents.get_document(repos, doc_id, "inbound"),
+            resolve_scan(repos, label("L0", gtin=GTIN2)),
+            reason="r",
+        )
+    c = filedb.client()
+    assert (
+        c.post(f"/inbound/{doc_id}/submit", follow_redirects=False).status_code == 303
+    )
+    r = c.post(
+        f"/inbound/{doc_id}/bind",
+        data={"raw": REAL_LABEL, "item_code": "A1"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 409
+    with filedb.maker() as s:
+        assert Repositories(s).gtins.get(GTIN) is None
+
+
+# ---- raw scanner form versus bracket form (strict bracket parsing)
+
+
+@pytest.mark.parametrize("lot", ["AB(C)D", "(X)", "L(1", "A(", "((", "AB(10)CD"])
+def test_a_raw_scanner_lot_with_parentheses_is_still_accepted(lot):
+    """The raw element string carries the lot verbatim; only the bracketed form has to forbid '('.
+
+    GS1 character set 82 includes parentheses, so a real lot may contain them.
+    """
+    for raw in (
+        f"01{GTIN}10{lot}",
+        f"]C101{GTIN}10{lot}\r\n",
+        f"01{GTIN}10{lot}\x1d17271231",
+    ):
+        data = parse_gs1(raw)
+        assert data.lot == lot, raw
+
+
+@pytest.mark.parametrize("lot", ["AB(C)D", "L(1", "A("])
+def test_the_bracket_form_rejects_a_lot_with_an_opening_parenthesis(lot):
+    with pytest.raises(GS1Error):
+        parse_gs1(f"(01){GTIN}(10){lot}")
+
+
+@pytest.mark.parametrize(
+    "lot", ["AB)C", "A)", ")", "A-B/C.D", "ab cd", "012345678901234567890"]
+)
+def test_lots_without_an_opening_parenthesis_agree_in_both_forms(lot):
+    assert parse_gs1(f"(01){GTIN}(10){lot}") == parse_gs1(f"01{GTIN}10{lot}")
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        f"abc(01){GTIN}",  # text before the first group
+        f"(01){GTIN}(10)L1 junk (17)271231",  # junk is part of the lot value, which is allowed text
+        f"(01){GTIN}x(10)L1",  # GTIN not 14 digits
+        f"(01){GTIN}(10)L1(17)271231 (",  # dangling open bracket
+        f"(01){GTIN}(10)L1(17)",
+        f"(01){GTIN}()",
+        f"(01){GTIN}(1 0)L1",
+        f"( 01 ){GTIN}",
+        f"(01){GTIN}(10)L1(a0)5",
+    ],
+)
+def test_strict_bracket_reading_gives_data_or_a_clean_error(raw):
+    try:
+        data = parse_gs1(raw)
+    except GS1Error:
+        return
+    assert data.gtin == GTIN  # only the "junk is part of the lot" case may succeed
+    assert data.lot is not None and "junk" in data.lot
+
+
+# ---- races after the fixes
+
+
+def test_three_overlapping_creates_get_three_distinct_numbers(filedb, monkeypatch):
+    rendezvous(monkeypatch, DocumentRepo, "next_seq", parties=3)
+
+    def create_one():
+        with filedb.maker() as s:
+            return documents.create_inbound(
+                Repositories(s), "冠亞倉", None, s.get(User, filedb.user_id)
+            ).number
+
+    outcomes = run_in_threads([create_one] * 3)
+    assert not failures(outcomes), failures(outcomes)
+    assert sorted(outcomes) == ["IN-0001", "IN-0002", "IN-0003"]
+
+
+def test_sixteen_simultaneous_creates_over_http_all_succeed_with_unique_numbers(filedb):
+    clients = [filedb.client() for _ in range(16)]
+    start = threading.Barrier(16, timeout=60)
+
+    def go(c):
+        def job():
+            start.wait()
+            return c.post(
+                "/inbound",
+                data={"from_wh": "天誠倉", "to_wh": ""},
+                follow_redirects=False,
+            ).status_code
+
+        return job
+
+    codes = run_in_threads([go(c) for c in clients])
+    assert codes == [303] * 16, codes
+    with filedb.maker() as s:
+        docs = documents.list_documents(Repositories(s), "inbound")
+    assert sorted(d.number for d in docs) == [f"IN-{i:04d}" for i in range(1, 17)]
+    assert all(d.to_wh == "天誠寄存倉" and not d.pairing_overridden for d in docs)
+
+
+def test_a_created_document_keeps_its_fields_after_a_numbering_retry(
+    filedb, monkeypatch
+):
+    rendezvous(monkeypatch, DocumentRepo, "next_seq")
+
+    def create_one(supplier, company):
+        def job():
+            with filedb.maker() as s:
+                doc = documents.create_inbound(
+                    Repositories(s), supplier, company, s.get(User, filedb.user_id)
+                )
+                return (
+                    doc.number,
+                    doc.from_wh,
+                    doc.to_wh,
+                    doc.pairing_overridden,
+                    doc.created_by,
+                )
+
+        return job
+
+    out = run_in_threads(
+        [create_one("冠亞倉", None), create_one("天誠倉", "冠亞暫存倉")]
+    )
+    assert not failures(out), failures(out)
+    by_supplier = {o[1]: o for o in out}
+    assert by_supplier["冠亞倉"][2:] == ("冠亞暫存倉", False, filedb.user_id)
+    assert by_supplier["天誠倉"][2:] == ("冠亞暫存倉", True, filedb.user_id)
+    assert sorted(o[0] for o in out) == ["IN-0001", "IN-0002"]
+
+
+def test_racing_binds_over_http_give_a_clean_result_and_exactly_one_binding(
+    filedb, monkeypatch
+):
+    with filedb.maker() as s:
+        repos = Repositories(s)
+        user = s.get(User, filedb.user_id)
+        d1 = documents.create_inbound(repos, "冠亞倉", None, user).id
+        d2 = documents.create_inbound(repos, "冠亞倉", None, user).id
+    rendezvous(monkeypatch, GtinRepo, "for_item")
+    c1, c2 = filedb.client(), filedb.client()
+
+    def go(c, doc_id, code):
+        return lambda: c.post(
+            f"/inbound/{doc_id}/bind",
+            data={"raw": REAL_LABEL, "item_code": code},
+            follow_redirects=False,
+        ).status_code
+
+    codes = run_in_threads(
+        [go(c1, d1, "A1"), go(c2, d2, "A2")]
+    )  # same GTIN, two different items
+    assert sorted(codes) == [303, 409], codes
+    with filedb.maker() as s:
+        repos = Repositories(s)
+        binding = repos.gtins.get(GTIN)
+        lines = {
+            d: len(documents.get_document(repos, d, "inbound").lines) for d in (d1, d2)
+        }
+        assert sorted(lines.values()) == [0, 1]  # only the winner's document got a line
+        assert [
+            ln.item_code
+            for d in (d1, d2)
+            for ln in documents.get_document(repos, d, "inbound").lines
+        ] == [binding.item_code]
+
+
+def test_racing_binds_of_the_same_pair_over_http_both_succeed(filedb, monkeypatch):
+    with filedb.maker() as s:
+        repos = Repositories(s)
+        user = s.get(User, filedb.user_id)
+        ids = [
+            documents.create_inbound(repos, "冠亞倉", None, user).id for _ in range(2)
+        ]
+    rendezvous(monkeypatch, GtinRepo, "for_item")
+    clients = [filedb.client(), filedb.client()]
+    codes = run_in_threads(
+        [
+            (
+                lambda c=c, i=i: c.post(
+                    f"/inbound/{i}/bind",
+                    data={"raw": REAL_LABEL, "item_code": "A1"},
+                    follow_redirects=False,
+                ).status_code
+            )
+            for c, i in zip(clients, ids)
+        ]
+    )
+    assert codes == [303, 303], codes
+    with filedb.maker() as s:
+        repos = Repositories(s)
+        assert [
+            len(documents.get_document(repos, i, "inbound").lines) for i in ids
+        ] == [1, 1]
+
+
+def test_racing_first_sightings_leave_one_placeholder_and_both_lines(
+    filedb, monkeypatch
+):
+    with filedb.maker() as s:
+        repos = Repositories(s)
+        user = s.get(User, filedb.user_id)
+        ids = [
+            documents.create_inbound(repos, "冠亞倉", None, user).id for _ in range(2)
+        ]
+    rendezvous(
+        monkeypatch,
+        ItemRepo,
+        "get",
+        only=lambda code, *a, **k: str(code).startswith("UNREG-"),
+    )
+    clients = [filedb.client(), filedb.client()]
+    codes = run_in_threads(
+        [
+            (
+                lambda c=c, i=i: c.post(
+                    f"/inbound/{i}/unregistered",
+                    data={"raw": REAL_LABEL, "reason": "新品"},
+                    follow_redirects=False,
+                ).status_code
+            )
+            for c, i in zip(clients, ids)
+        ]
+    )
+    assert codes == [303, 303], codes
+    with filedb.maker() as s:
+        repos = Repositories(s)
+        assert [
+            len(documents.get_document(repos, i, "inbound").lines) for i in ids
+        ] == [1, 1]
+        assert [i.code for i in repos.items.search("UNREG")] == [f"UNREG-{GTIN}"]
+        assert [
+            documents.get_document(repos, i, "inbound").lines[0].reason for i in ids
+        ] == ["新品", "新品"]

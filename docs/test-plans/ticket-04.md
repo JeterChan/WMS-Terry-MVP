@@ -12,25 +12,25 @@ The scanner gun is emulated as keyboard wedge: characters typed into the autofoc
 | AC1 | `]C1` prefix, trailing newline, `\x1d` or not, bracketed with spaces parse identically | 15 variants of the real label; prefix x suffix x format matrix (2 x 6 x 3) gives one `GS1Data`; lot followed by another field needs `\x1d`, bracketed gives the same | U | all equal | Existing; V |
 | AC1 | DD=00 is month end | (11)/(17), leap/non-leap February, 2000-02-29, 2099-12 | U | last day | Existing; V |
 | AC1 | Unsupported AI or missing GTIN shows an error | 00, 02, 37, 91, 99, raw 91/99; no GTIN; 13/15-digit, non-digit, full-width GTIN; duplicate AI; empty values; bad dates (month 13/00, 30 Feb, 29 Feb non-leap, 5/7 digits, letters); qty 0/-1/1.5/abc/9 digits/empty; truncated fixed fields | U | `GS1Error` with a Chinese message | Existing; V |
-| AC1 | **Unsupported 3-digit AI in bracket form** (`(240)`, `(3103)`, `(421)`) and non-AI bracket text (`(x)`, `(ABC)`, `(1)`) | parse | U | `GS1Error`; today silently dropped, a lot is cut at the next `(` | V `test_bracketed_text_that_is_not_understood_is_refused_not_silently_dropped`, `..._chinese_message[(240)X]` (FAILS, defect 1) |
+| AC1 | Unsupported 3-digit AI in bracket form (`(240)`, `(3103)`, `(421)`) and non-AI bracket text (`(x)`, `(ABC)`, `(1)`) | parse | U | `GS1Error`; today silently dropped, a lot is cut at the next `(` | V `test_bracketed_text_that_is_not_understood_is_refused_not_silently_dropped`, `..._chinese_message[(240)X]` (fixed in d6f3a26) |
 | AC1 | Hostile input: 1 MB text, 100k `(`/`\x1d`/`]C1`/spaces/zeros, emoji, bidi controls, Arabic-Indic digits; 12,000 fuzz inputs (random alphabet; mutations of real labels) | parse | U | only `GS1Data` or `GS1Error`, never another exception or a hang; every success has a 14-digit GTIN, positive qty, trimmed non-empty lot | V |
 | AC1 | Length cap 200 | exactly 200 ok, 201 / 5,000 / 1,000,000 refused; same through the page | U | 400 with message | V |
-| AC1 | No NUL byte reaches storage (Postgres refuses NUL in text) | `\x00` in lot (bracket and raw) and in reason | U | refused or stripped | V `test_a_nul_byte_never_ends_up_in_a_lot`, `test_a_nul_character_in_form_text_...` (FAIL, defect 5) |
+| AC1 | No NUL byte reaches storage (Postgres refuses NUL in text) | `\x00` in lot (bracket and raw) and in reason | U | refused or stripped | V `test_a_nul_byte_never_ends_up_in_a_lot`, `test_a_nul_character_in_form_text_...` (fixed in d6f3a26) |
 | AC2 | Real label parses to GTIN 04719886972191, lot 25M145, mfg 2026-02-04, no expiry, no qty | all fields asserted; also typed into the browser | U + E | exact | Existing; V; E2E journey |
 | AC3 | First sight of unbound GTIN: search master and bind | page shows panel with GTIN and lot, search by code/name, empty result message, bind adds the line, next scan of the same GTIN adds directly with no panel | U + E | line A1001 / 25M145 / 2026-02-04 / qty 1 | Existing; V; E2E journey |
 | AC3 | GTIN <-> item one-to-one | same GTIN to other item, same item to other GTIN, same pair twice (idempotent), unrelated pair ok, refused bind leaves old bindings untouched, message names the existing partner, HTTP 409 | U | `GtinConflict` / 409, no half-done binding | Existing; V |
 | AC3 | Bind target must be a master item | unknown, empty, wrong case, trailing space, `UNREG-` placeholder; garbage raw | U | `NotFound` / 400, nothing bound | Existing; V |
-| AC3 | Bind race: two requests bind the same GTIN (same item, other item, other GTIN for same item) | file DB, both pass the existence checks before either writes; also over HTTP | U | one winner; loser gets `GtinConflict`/409 (or is idempotent), never a 500 | V `test_two_binds_*`, `test_conflicting_concurrent_binds_*` (FAIL, defect 3) |
+| AC3 | Bind race: two requests bind the same GTIN (same item, other item, other GTIN for same item) | file DB, both pass the existence checks before either writes; also over HTTP | U | one winner; loser gets `GtinConflict`/409 (or is idempotent), never a 500 | V `test_two_binds_*`, `test_conflicting_concurrent_binds_*` (fixed in d6f3a26) |
 | AC4 | Unlisted item needs a reason | reason None, "", spaces, tab, newline; over HTTP incl. browser `required` and whitespace-only; 501 chars refused, 500 ok | U + E | `ReasonRequired` / 400, nothing created (not even the placeholder item) | Existing; V; E2E journey |
 | AC4 | Recorded as 未建檔品項 | `UNREG-<GTIN>`, `registered=False`, name 未建檔品項, reason on the line, second unlisted scan reuses the placeholder, page and warehouse content show it | U + E | as stated | Existing; V; E2E journey |
-| AC4 | Two first sightings of one unlisted GTIN at once | file DB, overlap on placeholder creation | U | both succeed, one placeholder | V `test_two_first_sightings_*` (FAILS, defect 4) |
+| AC4 | Two first sightings of one unlisted GTIN at once | file DB, overlap on placeholder creation | U | both succeed, one placeholder | V `test_two_first_sightings_*` (fixed in d6f3a26) |
 | AC5 | One scan = 1 piece | each scan is its own qty-1 line; a label carrying `(30)12` still adds 1 | U | qty 1 | Existing; V |
 | AC5 | Quantity edit >= 1 | 1, 2, 99, 1,000,000 accepted; 0, -1, -100, 1,000,001, 1.5, "3", None, True/False, NaN refused (service); form: " 7 " ok; "0", "-1", "1.5", "1e3", "+5", "", "abc", full-width and Arabic digits, 50 digits, "0x10", "1 2", "1,000" refused; old value kept; browser shows error and keeps 5 | U + E | 303 / 400 | Existing; V; E2E journey |
 | AC5 | Delete draft line | middle line, last remaining line (document becomes unsubmittable), second delete is 404, foreign/unknown line 404, deleted line never reaches stock | U + E | as stated | Existing; V; E2E journey |
 | AC6 | Non-paired company warehouse: notice shown and recorded | both suppliers; flag persists after reload; explicit selection of the paired warehouse is not an override; browser shows notice incl. paired name | U + E | `pairing_overridden`; notice text | Existing; V; E2E |
 | AC6 | Invalid warehouse choices | hospital/consumed/opening/unknown/empty as supplier; supplier/hospital/virtual as company | U | `InvalidInput` / 400; no number consumed | V |
 | AC7 | Numbering `IN-0001` upward | 12 documents alternating suppliers; list newest first; continues after submit; failed creates burn no number | U | `IN-0001`..`IN-0012` | Existing; V |
-| AC7 | Numbering under concurrency | two creates overlapping the count read; 8 simultaneous HTTP creates | U | distinct numbers, no 500 | V `test_two_overlapping_creates_*`, `test_eight_simultaneous_creates_*` (FAIL, defect 2: 4 of 8 requests got 500) |
+| AC7 | Numbering under concurrency | two creates overlapping the count read; 8 simultaneous HTTP creates | U | distinct numbers, no 500 | V `test_two_overlapping_creates_*`, `test_eight_simultaneous_creates_*` (fixed in d6f3a26; was 4 of 8 requests 500) |
 | AC7 | Submitted document is locked | add / unregistered add / set qty / delete / submit refused with `AlreadySubmitted` / 409 + Chinese message; ledger and lines unchanged; refused unregistered add creates no placeholder; submitted page has no forms or scan input; stale browser tabs refused for submit, qty edit, delete; replayed scan POST 409 | U + E | locked | Existing; V; E2E journey |
 | AC7 | Double submit gives no duplicate movements | submit 5 more times sequentially; 3 more over HTTP; browser double-click; Back button + reload; 6 simultaneous HTTP submits; two service calls holding stale draft copies | U + E | stock = single submit; exactly one 303, rest 409; ledger rows unchanged | Existing; V; E2E |
 | AC8 | Company warehouse content per item and lot | lots of one item as separate rows with dates; same lot over several scans/documents summed; lot-less line apart from numbered lots; item name shown; per-warehouse isolation (override puts stock in the chosen warehouse); browser table rows exact | U + E | e.g. `A1001 / 25M145 / 6`, `A1001 / LOT2 / 1` | Existing; V; E2E journey |
@@ -90,21 +90,51 @@ The scanner gun is emulated as keyboard wedge: characters typed into the autofoc
 10. Override: 冠亞倉 + 天誠寄存倉 -> `IN-0002`, notice with 「配對倉庫是「冠亞暫存倉」」, kept after reload and submit; scan of the bound GTIN adds directly; 天誠寄存倉 now holds 25M145 = 1, 冠亞暫存倉 unchanged; document list shows IN-0002 then IN-0001, both 已送出.
 11. Separate tests: 天誠倉 default pairing (and explicit pairing without notice, override with notice); double-click submit moves stock once and Back + reload shows the locked page; HTML payload inert in a real browser; anonymous/logged-out redirects; cross-site POST 403.
 
-## 5. Defects found (tests currently failing)
+## 5. Defects
 
-1. GS1 bracket reader silently drops unsupported AIs with 3+ digits and any non-AI bracket text, and cuts lots at the next `(`: `(01)…(240)X`, `(3103)…`, `(421)…` parse as if the field were absent; `(10)AB(C)D` gives lot `AB`. Violates AC1 (unsupported AI must show an error). `app/gs1.py` `_BRACKETED`/`_fields_from_brackets`. Raw form already errors for the same AIs.
-2. Document numbering race: `DocumentRepo.next_seq` is `count + 1`, so overlapping creates collide on `documents.number` (unique) -> unhandled `IntegrityError` -> HTTP 500 (4 of 8 simultaneous creates). `app/repositories/documents.py`, `app/services/documents.py::create_document`.
-3. Bind race: `catalog.bind_gtin` checks then inserts without handling the unique violation; overlapping binds raise `IntegrityError` -> 500 instead of idempotent success / `GtinConflict` 409 (same GTIN to two items, same item to two GTINs, same pair twice). `app/services/catalog.py`.
-4. Unlisted placeholder race: `ItemRepo.get_or_create_unregistered` check-then-insert; two first sightings of one unlisted GTIN -> one 500. `app/repositories/items.py`.
-5. NUL byte accepted into lot (bracket and raw) and into reason; SQLite stores it, PostgreSQL (production) rejects NUL in text, so the same input would be a 500 there. Not reproducible as a status code on SQLite. `app/gs1.py`, `app/services/documents.py::_clean_reason`.
+### 5a. First round (commit eccf5b3), all fixed in d6f3a26 and now passing
+
+1. GS1 bracket reader silently dropped unsupported 3-digit AIs and non-AI bracket text and cut lots at `(`. Fixed: bracket text must be fully consumed by supported `(AI)value` groups.
+2. Document numbering race (`count + 1`) gave 500s (4 of 8 simultaneous creates). Fixed: `DocumentRepo.add_numbered` retries on a unique clash.
+3. Bind race raised `IntegrityError` (500). Fixed: `bind_gtin` is idempotent for the same pair, `GtinConflict` (409) otherwise.
+4. Unlisted-placeholder race (500). Fixed in `get_or_create_unregistered`.
+5. NUL bytes accepted into lot and reason. Fixed: control characters in values are `GS1Error`, in reasons `InvalidInput`.
+6. (Observation promoted) A bind to a submitted document returned 409 but kept the binding. Fixed: `documents.bind_and_add_line` checks the draft lock first.
+
+### 5b. Re-verification (commit d6f3a26) - open defect
+
+7. A raw scanner string whose lot contains `(` is refused, although the raw form carries the lot verbatim (GS1 character set 82 allows parentheses). `parse_gs1` picks the bracket reader whenever `"(" in text`, so `01<GTIN>10AB(C)D` goes to the strict bracket reader and fails with 「無法辨識條碼格式」. Same before the fix (not a regression), but it contradicts the stated intent that only the bracket form rejects such lots. Tests: `test_a_raw_scanner_lot_with_parentheses_is_still_accepted` (6 params, FAIL). Likely fix: choose the bracket reader only when the text starts with `(` (after the optional prefix). Low severity: such lots are rare.
+
+## 5c. Re-verification cases added for d6f3a26
+
+| Case | Type | Expected | Result |
+|------|------|----------|--------|
+| every C0/C1 control character (U+0000-001F except the trimmed `\x1d`, U+007F-009F) inside a lot, bracket and raw, with and without a following field | U | `GS1Error` with Chinese message | pass |
+| whitespace-style characters at the edges of a scan or value (`\x1d`, newline, tab, space, `\x0b`, `\x0c`, `\x1c`, `\x1e`, `\x1f`, `\x85`) | U | trimmed exactly, or a clean refusal | pass |
+| control character in GTIN, dates, qty, AI position | U | `GS1Error` only | pass |
+| 6,000 fuzz inputs seeded with control characters | U | never crash; no accepted lot contains a control character | pass |
+| each control character in a reason (HTTP and service); in supplier/company names; in `item_code`, `qty`, warehouse path, `q`, `pending` | U | 400 / 404 / 200, never 500, nothing stored | pass |
+| item search ignores control characters in the query | U | same result as the clean query | pass |
+| `bind_and_add_line` on a submitted document | U | `AlreadySubmitted`, no binding, no line | pass |
+| bind happy path, conflicts (GTIN taken, item taken), unknown item, garbage scan | U | line added only on success; nothing half-done | pass |
+| same pair bound twice from two documents | U | idempotent, both lines added | pass |
+| `POST /bind` on a submitted document, over HTTP and from a file-backed second client | U | 409, no binding on either side, no line | pass |
+| stale browser tab binds after the other tab submitted | E | error 「單據已送出」, GTIN still unbound; the next scan offers the bind panel again | pass |
+| strict bracket reading: junk before the first group, dangling `(`, empty/odd AIs, `( 01 )`, `(a0)` | U | clean `GS1Error` | pass |
+| bracket form rejects a lot with `(` | U | `GS1Error` | pass |
+| lots without `(` (including `)`) parse identically in both forms | U | equal | pass |
+| raw form accepts a lot with `(` | U | lot kept verbatim | FAIL (defect 7) |
+| 3 overlapping creates; 16 simultaneous HTTP creates; document fields intact after a numbering retry | U | distinct numbers, all 303, correct fields | pass |
+| racing binds over HTTP: same GTIN to two items; same pair twice; first sightings of one unlisted GTIN | U | one 303 + one 409 with only the winner's line; two 303; one placeholder, two lines | pass |
 
 ## 6. Observations (not asserted as failures)
 
-- A bind request for a submitted document returns 409 but the GTIN binding is already committed (`bind_and_add` binds before `add_line` checks the lock). Checked once by hand.
+- (Fixed in d6f3a26) a bind request for a submitted document used to keep the binding.
 - Scanning an unbound GTIN on a submitted document returns 200 with no panel and no clear message (the panel is only rendered for drafts).
 - An unbound scan renders the panel at `POST /inbound/<id>/scan`; reloading that page re-posts the scan.
 - `(30)` quantity is parsed but ignored on the page (always 1 piece, as the AC says); AI 21 is accepted and dropped (implementer test documents it).
-- Control characters other than NUL (e.g. `\x1d` in the middle of a bracketed lot) are accepted into lots.
+- (Fixed in d6f3a26) control characters are now refused. Side effect: a multi-line reason is refused too (a single-line input cannot produce one).
+- A bracket-form lot may no longer contain `(`, by design of the strict reader.
 - No GTIN check-digit validation; a lot is trimmed; the same lot with different dates is listed as separate rows.
 - Every scan is its own draft line (30 scans = 30 rows), by design of "一次掃描算 1 件".
 - Quantity cap is 1,000,000 (not in the spec).

@@ -287,7 +287,9 @@ def test_full_inbound_journey_with_a_scanner_gun(page: Page, fresh_server):
     page.get_by_role(
         "button", name="以未建檔品項登錄"
     ).click()  # empty: the browser refuses (required)
-    expect(page).to_have_url(re.compile(r"/inbound/\d+/scan$"))  # still the panel, nothing sent
+    expect(page).to_have_url(
+        re.compile(r"/inbound/\d+/scan$")
+    )  # still the panel, nothing sent
     expect(page.get_by_role("heading", name="新的條碼：請綁定品項")).to_be_visible()
     assert line_rows(page).count() == 4
     page.locator("input[name=reason]").fill(
@@ -543,3 +545,47 @@ def test_a_cross_site_post_to_inbound_is_refused_by_the_server(
     assert r.status == 403
     nav(page, "入庫")
     expect(page.get_by_text("尚無入庫單。")).to_be_visible()
+
+
+def test_a_bind_from_a_stale_tab_after_submit_is_refused_and_binds_nothing(
+    page: Page, fresh_server
+):
+    base = fresh_server
+    login(page, base)
+    upload_master(page, base)
+    open_new_inbound(page, base)
+    detail_url = page.url
+    scan(page, f"(01){GTIN2}(10)X9")
+    page.locator("input[name=reason]").fill("新品尚未建檔")
+    with page.expect_navigation():
+        page.get_by_role("button", name="以未建檔品項登錄").click()
+
+    # a second tab, still a draft, is showing the bind panel for the real label
+    stale = page.context.new_page()
+    stale.goto(detail_url)
+    scan(stale, REAL_LABEL)
+    stale.locator("input[name=q]").fill("脊椎")
+    stale.get_by_role("button", name="搜尋", exact=True).click()
+    expect(stale.locator("table tbody tr", has_text="A1001")).to_be_visible()
+
+    # the first tab submits
+    page.goto(detail_url)
+    with page.expect_navigation():
+        page.get_by_role("button", name="送出", exact=True).click()
+    expect(page.get_by_text("已送出，不能再修改。")).to_be_visible()
+
+    # the stale tab binds: refused, in Chinese, and the GTIN stays unbound
+    stale.locator("table tbody tr", has_text="A1001").get_by_role(
+        "button", name="綁定並加入"
+    ).click()
+    expect(stale.locator(".error")).to_contain_text("單據已送出")
+    open_new_inbound(page, base)
+    scan(page, REAL_LABEL)
+    expect(
+        page.get_by_role("heading", name="新的條碼：請綁定品項")
+    ).to_be_visible()  # still unbound
+    assert (
+        page.locator("table tbody tr", has_text="A1001").count() == 1
+    )  # offered for binding again
+    page.goto(base + "/warehouses/冠亞暫存倉")
+    assert [r[-1] for r in table_rows(page)] == ["1"]  # only the unlisted X9 piece
