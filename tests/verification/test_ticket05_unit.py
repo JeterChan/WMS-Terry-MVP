@@ -541,7 +541,7 @@ BAD_TRAY_NUMBERS = [
     "\n",
     "\r\n",
     " \t\n ",
-    " ",  # no-break space
+    "\u00a0",  # no-break space
     "　　",  # full-width spaces
     "\x00",
     "a\x00b",
@@ -574,7 +574,7 @@ def test_bad_tray_numbers_are_refused_and_create_nothing(repos, user, bad):
     [
         ("S1", "S1"),
         ("  S1  ", "S1"),
-        (" S1　", "S1"),
+        ("\u00a0S1　", "S1"),
         ("S" * 50, "S" * 50),
         ("S" * 50 + "   ", "S" * 50),
         ("冠" * 50, "冠" * 50),
@@ -1620,3 +1620,246 @@ def test_reading_the_tray_pages_while_baselines_are_being_submitted_never_fails(
     assert all(isinstance(r, list) and set(r) == {200} for r in outcomes[6:]), outcomes
     with filedb.maker() as s:
         assert len(inventory.trays(Repositories(s))) == 6
+
+
+# =============================================================== re-verification of 5c7399c: normalisation, no tray on inbound, link form
+
+from urllib.parse import parse_qs, quote, urljoin, urlsplit  # noqa: E402
+
+from app.web.templating import tray_url  # noqa: E402
+
+NORMALISED = [
+    ("Ｓ１", "S1"),
+    ("ＡＢＣ-０１", "ABC-01"),
+    ("　Ｓ１　", "S1"),
+    ("S\u200b1", "S1"),
+    ("\u200b\ufeffS1", "S1"),
+    ("S1\u200d", "S1"),
+    ("S\u200c\u200d1", "S1"),
+    ("ﬁ1", "fi1"),
+    ("①", "1"),
+    ("ｱｲ", "アイ"),
+    ("Ａ　Ｂ", "A B"),
+    ("Ａ\u00a0Ｂ", "A B"),
+    ("．．", ".."),
+    ("．", "."),
+    ("％", "%"),
+    ("／", "/"),
+    ("S１", "S1"),
+    ("s１", "s1"),  # case is still significant
+    ("冠亞-１", "冠亞-1"),
+]
+
+
+@pytest.mark.parametrize("given, canonical", NORMALISED)
+def test_tray_numbers_are_stored_in_one_canonical_form(repos, user, master, scan, given, canonical):
+    assert inventory.clean_tray_no(given) == canonical
+    assert inventory.clean_tray_no(canonical) == canonical  # idempotent
+    doc = new_baseline(repos, user, tray_no=given)
+    assert doc.tray_no == canonical
+    documents.add_line(repos, doc, scan("L1"))
+    documents.submit_simple(repos, doc, user)
+    for spelling in (given, canonical, f"  {given}  "):
+        assert tray(repos, "冠亞暫存倉", spelling) == {("A1", "L1"): 1}
+        assert [t.tray_no for t in inventory.trays(repos, spelling)] == [canonical]
+    assert [t.tray_no for t in inventory.trays(repos)] == [canonical]
+
+
+def test_two_spellings_of_one_tray_number_are_one_tray_and_add_up(repos, user, master, scan):
+    fill(repos, user, scan, "冠亞暫存倉", "Ｓ１", ["L1"])
+    fill(repos, user, scan, "冠亞暫存倉", "S1", ["L1"])
+    fill(repos, user, scan, "冠亞暫存倉", "S\u200b1", ["L1"])
+    assert tray(repos, "冠亞暫存倉", "S1") == {("A1", "L1"): 3}
+    assert [(t.warehouse, t.tray_no, t.qty) for t in inventory.trays(repos)] == [("冠亞暫存倉", "S1", 3)]
+
+
+def test_cleaning_applies_the_length_limit_after_normalisation():
+    assert inventory.clean_tray_no("㌀" * 12) == "アパート" * 12  # 12 characters become 48
+    for bad in ("㌀" * 13, "S" * 49 + "㌀", "Ｓ" * 51):  # 52, 53 and 51 characters after NFKC
+        with pytest.raises(InvalidInput):
+            inventory.clean_tray_no(bad)
+    assert len(inventory.clean_tray_no("S" * 50)) == 50 == len(inventory.clean_tray_no("Ｓ" * 50))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["\u200b", "\u200b\u200c\u200d\ufeff", " \u200b ", "\ufeff", "a\u2028b", "a\u2029b", "\u2028", "\u2029"]
+    + ["a\x00\u200bb", "a\u200b\tb"],
+)
+def test_empty_after_cleaning_or_holding_line_separators_is_refused(repos, user, bad):
+    with pytest.raises(InvalidInput):
+        documents.create_baseline(repos, "冠亞暫存倉", bad, user)
+    assert documents.list_documents(repos, "baseline") == []
+    assert new_baseline(repos, user).number == "BASE-0001"
+
+
+def test_line_separators_at_the_edges_are_trimmed_like_other_whitespace():
+    assert inventory.clean_tray_no("S1\u2028") == inventory.clean_tray_no("\u2029S1") == inventory.clean_tray_no("S1\u2029") == "S1"
+    with pytest.raises(InvalidInput):
+        inventory.clean_tray_no("x\u0085y")
+
+
+def test_other_invisible_characters_are_not_stripped_observation():
+    """Soft hyphen, word joiner and bidi marks are kept (observation, see the test plan)."""
+    for text_ in ("S\u00ad1", "S\u20601", "S\u200e1", "S1\u202e"):
+        assert inventory.clean_tray_no(text_) == text_
+
+
+def test_http_lookups_and_pages_use_the_canonical_form(web, repos, master):
+    make_http_tray(web, ["L1"], tray_no="Ｓ１")
+    page = web.get("/trays", params={"q": "S1"}).text
+    assert "S1 冠亞暫存倉 1 1" in " ".join(text_rows(page))
+    for q in ("Ｓ１", "  Ｓ１ ", "S\u200b1"):
+        assert "S1 冠亞暫存倉 1 1" in " ".join(text_rows(web.get("/trays", params={"q": q}).text)), q
+    assert "<h1>出貨盤 S1</h1>" in web.get("/warehouses/冠亞暫存倉/trays/%EF%BC%B3%EF%BC%91").text
+    assert "<h1>出貨盤 S1</h1>" in web.get("/warehouses/冠亞暫存倉/trays/S1").text
+    r = web.post("/baseline", data={"to_wh": "冠亞暫存倉", "tray_no": "a\u2028b"})
+    assert r.status_code == 400 and CJK.search(error_text(r))
+    assert [d.tray_no for d in documents.list_documents(repos, "baseline")] == ["S1"]
+    assert "<td>S1</td>" in web.get("/baseline").text
+
+
+@pytest.mark.parametrize("kind, from_wh, to_wh", [("inbound", "冠亞倉", "冠亞暫存倉"), ("exchange_out", "冠亞暫存倉", "冠亞倉")])
+@pytest.mark.parametrize("tray_no", ["S1", " S1 ", "", "  ", "Ｓ１"])
+def test_tray_numbers_are_refused_on_inbound_and_exchange_documents(repos, user, kind, from_wh, to_wh, tray_no):
+    with pytest.raises(InvalidInput) as info:
+        documents.create_document(repos, kind, from_wh, to_wh, user, tray_no=tray_no)
+    assert CJK.search(str(info.value))
+    assert documents.list_documents(repos, kind) == []
+    ok = documents.create_document(repos, kind, from_wh, to_wh, user)  # no number burned by the refusal
+    assert ok.tray_no is None and ok.number.endswith("-0001")
+
+
+def test_inbound_documents_never_carry_a_tray_through_the_public_services(repos, user, master, scan, session):
+    doc = new_inbound(repos, user)
+    assert doc.tray_no is None
+    documents.add_line(repos, doc, scan("L1"))
+    documents.submit_simple(repos, doc, user)
+    assert inventory.trays(repos) == [] and ledger(session)[0][8] is None and ledger(session)[0][10] is None
+    assert doc.number == "IN-0001" and new_baseline(repos, user).number == "BASE-0001"
+
+
+def test_baseline_still_needs_a_tray_number_and_other_kinds_keep_their_rules(repos, user):
+    with pytest.raises(InvalidInput):
+        documents.create_document(repos, "baseline", "期初", "冠亞暫存倉", user)
+    with pytest.raises(InvalidInput):
+        documents.create_document(repos, "baseline", "期初", "冠亞暫存倉", user, tray_no="")
+    with pytest.raises(InvalidInput):
+        documents.create_document(repos, "nonsense", "期初", "冠亞暫存倉", user, tray_no="S1")
+    assert documents.list_documents(repos, "baseline") == []
+
+
+# --- the link form (`tray_url`): every accepted tray number must survive browser URL resolution
+
+
+DOT_LIKE = {".", "..", "%2e", ".%2e", "%2e.", "%2e%2e"}
+
+
+def browser_would_keep(href: str) -> bool:
+    """Resolve `href` like a browser does and check the path was not rewritten (dot segments)."""
+    absolute = urljoin("http://host/trays", href)
+    return absolute == "http://host" + href and not any(s.lower() in DOT_LIKE for s in urlsplit(href).path.split("/"))
+
+
+def decoded(href: str) -> str:
+    """What the server reads from `href`: one percent-decoding of the path tail or of `?no=`."""
+    from urllib.parse import unquote
+
+    parts = urlsplit(href)
+    if parts.query:
+        return parse_qs(parts.query, keep_blank_values=True)["no"][0]
+    return unquote(parts.path.rsplit("/trays/", 1)[1])
+
+
+HYBRIDS = [
+    "...", "....", ".%2e", "%2e.", "%2e", "%2e%2e", "%2E%2E", ".%2E", "..%2f", "..%2F", ".%", "%.", "..%", "%..", "%2e%2e%2e",
+    "a.", "S1.", ".S1", "S1..", "..S1", "S1/..", "../S1", "S1/../S2", "./S1", "a/./b", "a/..", "/..", "/.", "./", "../", "/",
+    "//", "..//..", ". .", " . ", "..\\", ".\\.", "%25", "%252e", ".%252e", "a%2fb", "a%2Fb", "100%", "50%25", "?no=..", "&no=x",
+    "a?b#c", "冠.亞", "冠亞..", "．", "．．",
+]
+
+
+@pytest.mark.parametrize("tray_no", HYBRIDS)
+def test_tray_links_round_trip_and_cannot_be_rewritten_by_a_browser(tray_no):
+    try:
+        number = inventory.clean_tray_no(tray_no)
+    except InvalidInput:
+        pytest.skip("not an acceptable tray number")
+    href = tray_url("冠亞暫存倉", number)
+    assert href.startswith("/warehouses/%E5%86%A0%E4%BA%9E%E6%9A%AB%E5%AD%98%E5%80%89/trays/")
+    assert decoded(href) == number, href
+    assert browser_would_keep(href), href
+    assert all(ch not in href for ch in '"<>\' \\'), href
+
+
+def test_all_dot_numbers_use_the_query_form_and_everything_else_the_path_form():
+    assert tray_url("冠亞暫存倉", "..").endswith("/trays/?no=..")
+    assert tray_url("冠亞暫存倉", ".").endswith("/trays/?no=.")
+    assert tray_url("冠亞暫存倉", "...").endswith("/trays/?no=...")
+    for number in ("S1", "a.", ".a", "..a", "a/b", ".%2e", "%2e", "%2e%2e"):
+        assert "?" not in tray_url("冠亞暫存倉", number), number
+    assert tray_url("冠亞暫存倉", "A/B").endswith("/trays/A%2FB")
+    assert tray_url("冠亞暫存倉", ".%2e").endswith("/trays/.%252e")
+
+
+def test_the_link_form_survives_a_fuzz_of_dot_slash_and_percent_characters():
+    import itertools
+
+    alphabet = [".", "%", "/", "2", "e", "E", "?", "#", "&", "+", ";", "\\", "a", " "]
+    checked = 0
+    for length in range(1, 6):
+        for combo in itertools.product(alphabet, repeat=length) if length <= 3 else (
+            tuple("".join(c)) for c in __import__("random").Random(length).sample(
+                ["".join(__import__("random").Random(i).choices(alphabet, k=length)) for i in range(3000)], 1500
+            )
+        ):
+            try:
+                number = inventory.clean_tray_no("".join(combo))
+            except InvalidInput:
+                continue
+            href = tray_url("冠亞暫存倉", number)
+            assert decoded(href) == number and browser_would_keep(href), (number, href)
+            checked += 1
+    assert checked > 2000
+
+
+def test_the_pages_link_every_tray_with_the_safe_form(web, master):
+    for tray_no in ("..", ".", "...", ".%2e", "S1/../S2", "A/B", "S1."):
+        make_http_tray(web, ["L1"], tray_no=tray_no)
+    hrefs = re.findall(r'href="(/warehouses/[^"]*/trays/[^"]*)"', web.get("/trays").text)
+    assert len(hrefs) == 7
+    for href in hrefs:
+        assert browser_would_keep(href.replace("&amp;", "&")), href
+    submitted = web.get("/baseline/1").text
+    link = re.search(r'href="(/warehouses/[^"]*/trays/[^"]*)"', submitted).group(1)
+    assert link.endswith("/trays/?no=..") and browser_would_keep(link)
+
+
+def test_the_tray_route_takes_the_number_from_the_path_or_from_no(web, master):
+    make_http_tray(web, ["L1"], tray_no="..")
+    make_http_tray(web, ["L2"], tray_no="S1")
+    base = "/warehouses/冠亞暫存倉/trays/"
+    page = web.get(base, params={"no": ".."})
+    assert page.status_code == 200 and "<h1>出貨盤 ..</h1>" in page.text and "L1" in page.text and "L2" not in page.text
+    page = web.get(base, params={"no": "Ｓ１"})  # the query is cleaned like the path
+    assert "<h1>出貨盤 S1</h1>" in page.text and "L2" in page.text
+    page = web.get(base + "S1")
+    assert "L2" in page.text and "L1" not in page.text
+    for bad in ("", " ", "x" * 5000, "a\x00b", "\u2028", "\u200b"):
+        r = web.get(base, params={"no": bad})
+        assert r.status_code == 404, (bad, r.status_code)
+    assert web.get(base).status_code == 404
+    assert web.get("/warehouses/林口長庚/trays/", params={"no": "S1"}).status_code == 404
+    assert web.get("/warehouses/不存在/trays/", params={"no": "S1"}).status_code == 404
+    anon = TestClient(web.app, raise_server_exceptions=False)
+    r = anon.get(base, params={"no": ".."}, follow_redirects=False)
+    assert (r.status_code, r.headers["location"]) == (303, "/login")
+
+
+def test_the_no_parameter_is_escaped_and_never_crashes(web, master):
+    base = "/warehouses/冠亞暫存倉/trays/"
+    for no in (XSS_TRAY, "<script>alert(1)</script>", "'\"", "%", "%%", "冠" * 51):
+        r = web.get(base, params={"no": no})
+        assert r.status_code in (200, 404) and is_inert(r.text) and "<script>alert(1)" not in r.text, no
+    r = web.get(base, params={"no": XSS_TRAY})
+    assert r.status_code == 200 and "&lt;img" in r.text and "尚無內容" in r.text

@@ -579,6 +579,16 @@ def test_html_in_the_tray_number_lots_and_reasons_is_inert_in_a_real_browser(
         ".",
         "S1/../S2",
         "./S1",
+        "...",
+        ".%2e",
+        "%2e.",
+        "%2e",
+        "%2E%2E",
+        "S1.",
+        "..%2f",
+        "S1/..",
+        "/..",
+        "..\\",
     ],
 )
 def test_every_hand_typed_tray_number_can_be_opened_from_the_listing_in_a_real_browser(
@@ -682,3 +692,64 @@ def test_the_pages_are_traditional_chinese_and_the_nav_leads_to_baseline_and_inb
     )
     expect(page.get_by_text("冠亞倉 → 冠亞暫存倉")).to_be_visible()
     expect(page.get_by_text("出貨盤")).to_have_count(0)
+
+
+@pytest.mark.parametrize(
+    "typed, canonical",
+    [("Ｓ１", "S1"), ("．．", ".."), ("．", "."), ("S\u200b9", "S9"), ("　Ｔ－１　", "T-1")],
+)
+def test_a_tray_number_is_stored_in_its_canonical_form_and_opens_in_a_real_browser(page: Page, fresh_server, typed, canonical):
+    base = fresh_server
+    login(page, base)
+    nav(page, "期初")
+    page.fill("input[name=tray_no]", typed)
+    page.get_by_role("button", name="開立期初單").click()
+    expect(page.get_by_text(f"出貨盤 {canonical}", exact=False).first).to_be_visible()
+    scan(page, f"(01){GTIN}(10)ONLY")
+    page.locator("input[name=reason]").fill("新品")
+    with page.expect_navigation():
+        page.get_by_role("button", name="以未建檔品項登錄").click()
+    submit_document(page)
+    page.get_by_role("link", name=f"查看出貨盤 {canonical} 內容").click()
+    expect(page.get_by_role("heading", level=1)).to_have_text(f"出貨盤 {canonical}")
+    assert [r[2] for r in table_rows(page)] == ["ONLY"]
+    page.goto(base + "/trays")
+    assert [r[:2] for r in table_rows(page)] == [[canonical, "冠亞暫存倉"]]
+    page.fill("input[name=q]", typed)  # the lookup box cleans the same way
+    page.get_by_role("button", name="查詢").click()
+    assert [r[:2] for r in table_rows(page)] == [[canonical, "冠亞暫存倉"]]
+    # the other spelling is the same tray: a second baseline adds to it
+    open_new_baseline(page, base, canonical)
+    scan(page, f"(01){GTIN}(10)ONLY")
+    page.locator("input[name=reason]").fill("新品")
+    with page.expect_navigation():
+        page.get_by_role("button", name="以未建檔品項登錄").click()
+    submit_document(page)
+    page.goto(base + "/trays")
+    assert table_rows(page) == [[canonical, "冠亞暫存倉", "1", "2"]]
+
+
+def test_the_direct_tray_urls_work_on_a_real_server(page: Page, fresh_server):
+    base = fresh_server
+    login(page, base)
+    for i, (tray_no, lot) in enumerate((("..", "DOTS"), ("S1", "ONE"))):
+        nav(page, "期初")
+        open_new_baseline(page, base, tray_no, nav_first=False)
+        scan(page, f"(01){GTIN}(10){lot}")
+        page.locator("input[name=reason]").fill("新品")
+        with page.expect_navigation():
+            page.get_by_role("button", name="以未建檔品項登錄").click()
+        submit_document(page)
+    wh = "%E5%86%A0%E4%BA%9E%E6%9A%AB%E5%AD%98%E5%80%89"
+    for url, heading, lot in (
+        (f"/warehouses/{wh}/trays/?no=..", "出貨盤 ..", "DOTS"),
+        (f"/warehouses/{wh}/trays/S1", "出貨盤 S1", "ONE"),
+        (f"/warehouses/{wh}/trays/%EF%BC%B3%EF%BC%91", "出貨盤 S1", "ONE"),  # full-width spelling
+        (f"/warehouses/{wh}/trays/?no=%EF%BC%B3%EF%BC%91", "出貨盤 S1", "ONE"),
+    ):
+        page.goto(base + url)
+        expect(page.get_by_role("heading", level=1)).to_have_text(heading)
+        assert [r[2] for r in table_rows(page)] == [lot], url
+    cookies = {c["name"]: c["value"] for c in page.context.cookies()}
+    for url in (f"/warehouses/{wh}/trays/?no=", f"/warehouses/{wh}/trays/?no=%E2%80%8B", f"/warehouses/{wh}/trays/"):
+        assert httpx.get(base + url, cookies=cookies).status_code == 404, url
