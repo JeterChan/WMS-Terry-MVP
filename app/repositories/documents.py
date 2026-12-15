@@ -67,6 +67,20 @@ class DocumentRepo:
         )
         return list(self.session.scalars(stmt))
 
+    def last_submitted_loan(self, from_wh: str, tray_no: str) -> Document | None:
+        """The loan of this tray out of this warehouse that was submitted most recently."""
+        return self.session.scalars(
+            select(Document)
+            .where(
+                Document.kind == "loan",
+                Document.status == "submitted",
+                Document.from_wh == from_wh,
+                Document.tray_no == tray_no,
+            )
+            .order_by(Document.submitted_at.desc(), Document.id.desc())
+            .limit(1)
+        ).first()
+
     def refresh(self, doc: Document) -> None:
         self.session.refresh(doc)
 

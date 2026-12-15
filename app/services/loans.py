@@ -3,7 +3,7 @@
 from datetime import date, datetime, timedelta, timezone
 
 from app.models import Document, DocumentLine, User, utcnow
-from app.repositories import Repositories
+from app.repositories import LotBalance, Repositories
 from app.services import documents, inventory
 from app.services.catalog import ScanResult
 from app.services.errors import (
@@ -208,6 +208,46 @@ def submit_loan(repos: Repositories, loan: Document, user: User) -> None:
         user=user,
     )
     repos.commit()
+
+
+def last_shipped_loan(repos: Repositories, warehouse: str, tray_no: str) -> Document | None:
+    """The last submitted loan of this 出貨盤 out of this company warehouse, if any."""
+    try:
+        tray_no = inventory.clean_tray_no(tray_no)
+    except InvalidInput:
+        return None
+    return repos.documents.last_submitted_loan(warehouse, tray_no)
+
+
+def shortfall(repos: Repositories, warehouse: str, tray_no: str) -> list[LotBalance]:
+    """What the tray lacks compared with its last shipment: per item and lot, pieces shipped minus pieces held now.
+
+    Only lines that were really shipped count (removed lines went to loose stock); lots the tray
+    holds as many of as before, or more, are left out.
+    """
+    last = last_shipped_loan(repos, warehouse, tray_no)
+    if last is None:
+        return []
+    shipped: dict[tuple[str, str | None], LotBalance] = {}
+    for line in last.lines:
+        if line.removed:
+            continue
+        key = (line.item_code, line.lot)
+        if key in shipped:
+            shipped[key].qty += line.qty
+        else:
+            shipped[key] = LotBalance(
+                line.item_code, line.lot, line.mfg_date, line.exp_date, line.qty, line.item.name
+            )
+    held: dict[tuple[str, str | None], int] = {}
+    for b in inventory.tray_content(repos, warehouse, last.tray_no):
+        held[(b.item_code, b.lot)] = held.get((b.item_code, b.lot), 0) + b.qty
+    missing = []
+    for key, row in shipped.items():
+        row.qty -= held.get(key, 0)
+        if row.qty > 0:
+            missing.append(row)
+    return sorted(missing, key=lambda b: (b.item_code, b.lot or ""))
 
 
 def open_loans(repos: Repositories) -> list[Document]:

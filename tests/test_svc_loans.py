@@ -607,3 +607,99 @@ def test_the_borrowed_quantity_can_be_changed_and_the_line_deleted_like_any_adde
     documents.delete_line(repos, drop)
     loans.submit_loan(repos, loan, user)
     assert tray(repos, COMPANY, "S2") == {("A1", "L1"): 1}
+
+
+def give_back(repos, user, loan, keep):
+    """Stand-in for a return: of the loan's tray at the hospital, `keep` ({lot: qty}) goes back, the rest is consumed."""
+    ret = documents.create_document(repos, "return", loan.to_wh, loan.from_wh, user, tray_no=loan.tray_no, loan_id=loan.id)
+    specs = []
+    for b in inventory.tray_content(repos, loan.to_wh, loan.tray_no):
+        back = min(keep.get(b.lot, 0), b.qty)
+        for qty, dest in ((back, (loan.from_wh, loan.tray_no)), (b.qty - back, ("已使用", None))):
+            if qty:
+                specs.append(inventory.MoveSpec(b.item_code, b.lot, b.mfg_date, b.exp_date, qty, (loan.to_wh, loan.tray_no), dest))
+    inventory.post(repos, document=ret, specs=specs, user=user)
+
+
+def short(repos, tray_no="S2", warehouse=COMPANY):
+    return [(b.item_code, b.lot, b.qty) for b in loans.shortfall(repos, warehouse, tray_no)]
+
+
+def test_a_tray_that_never_went_out_has_no_shortfall(repos, user, two_trays):
+    assert short(repos, "S2") == []
+    assert short(repos, "NEVER") == []
+
+
+def test_a_tray_given_back_in_full_has_no_shortfall(repos, user, two_trays):
+    out = start(repos, user, tray_no="S2")
+    loans.submit_loan(repos, out, user)
+    give_back(repos, user, out, {"L1": 1, "L5": 1})
+    assert short(repos, "S2") == []
+
+
+def test_a_piece_borrowed_for_another_loan_shows_up_as_missing_from_its_tray(repos, user, two_trays, scan):
+    first = start(repos, user, tray_no="S2")
+    loans.submit_loan(repos, first, user)
+    give_back(repos, user, first, {"L1": 1, "L5": 1})
+    second = start(repos, user)
+    loans.add_loan_scan(repos, second, scan("L5"), source_tray="S2")
+    loans.submit_loan(repos, second, user)
+    assert short(repos, "S2") == [("A1", "L5", 1)]
+    with pytest.raises(TrayAtHospital):
+        start(repos, user, tray_no="S1")
+    assert [(l.lot, l.qty) for l in start(repos, user, tray_no="S2").lines] == [("L1", 1)]  # what the tray holds now
+
+
+def test_the_shortfall_counts_pieces_per_lot_against_what_the_last_loan_shipped(repos, user, bound_item, scan):
+    put_in_tray(repos, user, scan, ["L1", "L1", "L1", "L2"], tray_no="S2")
+    out = start(repos, user, tray_no="S2")
+    loans.submit_loan(repos, out, user)
+    give_back(repos, user, out, {"L1": 1, "L2": 1})
+    assert short(repos, "S2") == [("A1", "L1", 2)]
+
+
+def test_a_lot_with_more_pieces_than_the_last_loan_is_not_a_shortfall(repos, user, two_trays, scan):
+    out = start(repos, user, tray_no="S2")
+    loans.submit_loan(repos, out, user)
+    give_back(repos, user, out, {"L1": 1, "L5": 1})
+    stock = documents.create_baseline(repos, COMPANY, "S2", user)
+    documents.add_line(repos, stock, scan("L1"))
+    documents.submit_simple(repos, stock, user)
+    assert short(repos, "S2") == []
+
+
+def test_only_the_last_submitted_loan_counts_and_drafts_do_not(repos, user, two_trays):
+    first = start(repos, user, tray_no="S2")
+    loans.submit_loan(repos, first, user)
+    give_back(repos, user, first, {"L1": 1})  # L5 was used
+    assert short(repos, "S2") == [("A1", "L5", 1)]
+    second = start(repos, user, tray_no="S2")  # a draft changes nothing
+    assert short(repos, "S2") == [("A1", "L5", 1)]
+    loans.submit_loan(repos, second, user)  # now the last loan shipped only L1
+    give_back(repos, user, second, {"L1": 1})
+    assert short(repos, "S2") == []
+
+
+def test_lots_removed_from_the_last_loan_were_not_shipped_so_they_are_not_missing(repos, user, two_trays):
+    out = start(repos, user, tray_no="S2")
+    l5 = next(l for l in out.lines if l.lot == "L5")
+    loans.remove_line(repos, l5, "破損")
+    loans.submit_loan(repos, out, user)
+    give_back(repos, user, out, {"L1": 1})
+    assert short(repos, "S2") == []  # L5 sits in loose stock, it is not part of the tray's last shipment
+
+
+def test_the_shortfall_looks_at_the_warehouse_it_is_asked_about(repos, user, two_trays):
+    out = start(repos, user, tray_no="S2")
+    loans.submit_loan(repos, out, user)
+    assert short(repos, "S2", warehouse=OTHER) == []
+
+
+def test_the_shortfall_is_shown_with_item_name_and_dates_of_what_was_shipped(repos, user, bound_item, scan):
+    put_in_tray(repos, user, lambda lot: scan(lot, exp="280630"), ["L1"], tray_no="S2")
+    out = start(repos, user, tray_no="S2")
+    loans.submit_loan(repos, out, user)
+    (row,) = loans.shortfall(repos, COMPANY, "S2")
+    assert (row.item_name, row.lot, str(row.exp_date), row.qty) == ("脊椎螺釘", "L1", "2028-06-30", 1)
+    assert loans.last_shipped_loan(repos, COMPANY, "S2") is out
+    assert loans.last_shipped_loan(repos, COMPANY, "NEVER") is None
