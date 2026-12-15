@@ -12,6 +12,8 @@ from app.services.errors import NotFound
 from app.web import (
     auth_routes,
     baseline_routes,
+    export_routes,
+    feedback_routes,
     inbound_routes,
     items_routes,
     loan_routes,
@@ -20,6 +22,7 @@ from app.web import (
     tray_routes,
     warehouse_routes,
 )
+from app.web.activity import log_activity
 from app.web.templating import templates
 
 BASE_DIR = Path(__file__).parent
@@ -55,6 +58,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="批號追蹤 PoC")
     app.state.photo_store = get_photo_store(settings)
     app.middleware("http")(check_origin)
+    app.middleware("http")(log_activity)  # outside check_origin, so refused requests are logged too
     app.add_exception_handler(NotFound, not_found_page)
     app.add_middleware(
         SessionMiddleware,
@@ -71,6 +75,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(loan_routes.router)
     app.include_router(return_routes.router)
     app.include_router(photo_routes.router)
+    app.include_router(feedback_routes.router)
+    app.include_router(export_routes.router)
     app.include_router(warehouse_routes.router)
     app.include_router(tray_routes.router)
     return app

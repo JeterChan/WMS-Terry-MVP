@@ -8,6 +8,7 @@ client's file names and content types are ignored altogether.
 """
 
 from collections.abc import AsyncIterable
+from dataclasses import dataclass, field
 
 from python_multipart.exceptions import MultipartParseError
 from python_multipart.multipart import MultipartParser, parse_options_header
@@ -17,16 +18,32 @@ from app.services.photos import MAX_PHOTO_BYTES
 
 FIELD_NAME = "photos"
 MAX_FILES_PER_REQUEST = 5
+# The longest a small text field next to the photos may be (a feedback note is at most 1000 characters).
+MAX_FIELD_BYTES = 8 * 1024
 # Room for the multipart framing and form fields around the files.
 MAX_REQUEST_BYTES = MAX_FILES_PER_REQUEST * MAX_PHOTO_BYTES + 256 * 1024
 
 
-class _Collector:
-    """Collects the bytes of every non-empty `photos` file part; every other part is dropped unread."""
+@dataclass
+class Upload:
+    """A multipart form: its named small text fields, and the bytes of its photo files in order."""
 
-    def __init__(self) -> None:
+    fields: dict[str, str] = field(default_factory=dict)
+    files: list[bytes] = field(default_factory=list)
+
+
+class _Collector:
+    """Collects the bytes of every non-empty `photos` file part and of the named small text fields.
+
+    Every other part is dropped unread.
+    """
+
+    def __init__(self, field_names: tuple[str, ...] = ()) -> None:
         self.files: list[bytearray] = []
         self.current: bytearray | None = None
+        self.field_names = {n.encode() for n in field_names}
+        self.fields: dict[bytes, bytearray] = {}
+        self.current_field: bytearray | None = None
         self._headers: dict[bytes, bytes] = {}
         self._name = b""
         self._value = b""
@@ -36,7 +53,7 @@ class _Collector:
         self.ended = True
 
     def on_part_begin(self) -> None:
-        self._headers, self._name, self._value, self.current = {}, b"", b"", None
+        self._headers, self._name, self._value, self.current, self.current_field = {}, b"", b"", None, None
 
     def on_header_field(self, data: bytes, start: int, end: int) -> None:
         self._name += data[start:end]
@@ -50,20 +67,30 @@ class _Collector:
 
     def on_headers_finished(self) -> None:
         _, params = parse_options_header(self._headers.get(b"content-disposition", b""))
-        if params.get(b"name") == FIELD_NAME.encode() and params.get(b"filename"):
+        name = params.get(b"name")
+        if name == FIELD_NAME.encode() and params.get(b"filename"):
             if len(self.files) >= MAX_FILES_PER_REQUEST:
                 raise InvalidInput(f"一次最多上傳 {MAX_FILES_PER_REQUEST} 張照片")
             self.current = bytearray()
             self.files.append(self.current)
+        elif name in self.field_names and b"filename" not in params:
+            if name in self.fields:
+                raise InvalidInput("上傳格式錯誤")
+            self.current_field = self.fields[name] = bytearray()
 
     def on_part_data(self, data: bytes, start: int, end: int) -> None:
         if self.current is not None:
             self.current += data[start:end]
             if len(self.current) > MAX_PHOTO_BYTES:
                 raise PhotoTooLarge("照片不可超過 10 MB")
+        elif self.current_field is not None:
+            self.current_field += data[start:end]
+            if len(self.current_field) > MAX_FIELD_BYTES:
+                raise InvalidInput("欄位內容過長")
 
     def on_part_end(self) -> None:
         self.current = None
+        self.current_field = None
 
 
 def _boundary(content_type: str | None) -> bytes:
@@ -74,14 +101,17 @@ def _boundary(content_type: str | None) -> bytes:
     return boundary
 
 
-async def read_photo_files(
-    content_type: str | None, content_length: int | None, chunks: AsyncIterable[bytes]
-) -> list[bytes]:
-    """The photo files of a multipart form upload, as bytes, in order; none when no file was chosen."""
+async def read_upload(
+    content_type: str | None,
+    content_length: int | None,
+    chunks: AsyncIterable[bytes],
+    fields: tuple[str, ...] = (),
+) -> Upload:
+    """The photo files of a multipart form upload, plus the named small text fields, read as it arrives."""
     if content_length is not None and content_length > MAX_REQUEST_BYTES:
         raise PhotoTooLarge("上傳內容過大")
     boundary = _boundary(content_type)
-    collector = _Collector()
+    collector = _Collector(fields)
     try:
         parser = MultipartParser(
             boundary,
@@ -109,4 +139,15 @@ async def read_photo_files(
         if isinstance(e, (InvalidInput, PhotoTooLarge)):
             raise
         raise InvalidInput("上傳格式錯誤") from None
-    return [bytes(f) for f in collector.files]
+    try:
+        texts = {name.decode(): bytes(raw).decode("utf-8") for name, raw in collector.fields.items()}
+    except UnicodeDecodeError:
+        raise InvalidInput("上傳格式錯誤") from None
+    return Upload(texts, [bytes(f) for f in collector.files])
+
+
+async def read_photo_files(
+    content_type: str | None, content_length: int | None, chunks: AsyncIterable[bytes]
+) -> list[bytes]:
+    """The photo files of a multipart form upload, as bytes, in order; none when no file was chosen."""
+    return (await read_upload(content_type, content_length, chunks)).files

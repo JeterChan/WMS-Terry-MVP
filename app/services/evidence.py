@@ -80,6 +80,20 @@ def _clean_screen(screen: str) -> str:
     return screen
 
 
+def screen_or_home(screen: str | None) -> str:
+    """The screen to show on the report form: the given one when it is an internal path, else the home page."""
+    try:
+        return _clean_screen(screen or "")
+    except InvalidInput:
+        return "/"
+
+
+def export_filename(now: datetime | None = None) -> str:
+    """poc-export-YYYYMMDD.xlsx, dated in Taiwan time."""
+    now = now or datetime.now(timezone.utc)
+    return f"poc-export-{now.astimezone(TAIPEI):%Y%m%d}.xlsx"
+
+
 def _clean_feedback_text(text: str) -> str:
     text = (text or "").replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ").strip()
     if has_control_chars(text.replace("\n", "")):
