@@ -7,7 +7,9 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import Settings
-from app.web import auth_routes, items_routes
+from app.services.errors import NotFound
+from app.web import auth_routes, inbound_routes, items_routes, warehouse_routes
+from app.web.templating import templates
 
 BASE_DIR = Path(__file__).parent
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -28,6 +30,10 @@ async def check_origin(request: Request, call_next):
     return await call_next(request)
 
 
+async def not_found_page(request: Request, exc: NotFound):
+    return templates.TemplateResponse(request, "error.html", {"user": None, "message": str(exc)}, status_code=404)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
     prod = settings.env == "prod"
@@ -35,6 +41,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         raise RuntimeError("In prod, SECRET_KEY must be set to a random value of at least 32 characters")
     app = FastAPI(title="批號追蹤 PoC")
     app.middleware("http")(check_origin)
+    app.add_exception_handler(NotFound, not_found_page)
     app.add_middleware(
         SessionMiddleware,
         secret_key=settings.secret_key,
@@ -45,6 +52,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
     app.include_router(auth_routes.router)
     app.include_router(items_routes.router)
+    app.include_router(inbound_routes.router)
+    app.include_router(warehouse_routes.router)
     return app
 
 

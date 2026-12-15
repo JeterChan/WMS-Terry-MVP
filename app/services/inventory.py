@@ -1,0 +1,80 @@
+"""The movement ledger: write movements, derive what any location currently holds."""
+
+from dataclasses import dataclass
+from datetime import date
+
+from app.models import Document, Movement, User, Warehouse
+from app.repositories import ANY_TRAY, AnyTray, LotBalance, Repositories
+from app.services.errors import InvalidInput, NotFound
+from app.textutil import has_control_chars
+
+Location = tuple[str, str | None]  # (warehouse code, tray number or None)
+
+MAX_QTY = 1_000_000
+
+
+@dataclass
+class MoveSpec:
+    item_code: str
+    lot: str | None
+    mfg_date: date | None
+    exp_date: date | None
+    qty: int
+    frm: Location
+    to: Location
+
+
+def post(repos: Repositories, *, document: Document, specs: list[MoveSpec], user: User) -> None:
+    """Append one movement per spec. Quantities are positive; sums may still go negative."""
+    for spec in specs:
+        if spec.qty <= 0:
+            raise ValueError("異動數量必須是正整數")
+    repos.movements.add_many(
+        [
+            Movement(
+                document_id=document.id,
+                item_code=s.item_code,
+                lot=s.lot,
+                mfg_date=s.mfg_date,
+                exp_date=s.exp_date,
+                qty=s.qty,
+                from_wh=s.frm[0],
+                from_tray=s.frm[1],
+                to_wh=s.to[0],
+                to_tray=s.to[1],
+                created_by=user.id,
+            )
+            for s in specs
+        ]
+    )
+
+
+def content(repos: Repositories, warehouse: str, tray: str | None | AnyTray = ANY_TRAY) -> list[LotBalance]:
+    """What a location holds now, per item and lot. Negative balances are reported, not blocked."""
+    return repos.movements.sums(warehouse=warehouse, tray=tray)
+
+
+def warehouses(repos: Repositories, kind: str) -> list[Warehouse]:
+    return repos.warehouses.list(kind)
+
+
+def company_warehouse_content(repos: Repositories, code: str) -> list[LotBalance]:
+    """Content page data for a company warehouse (NotFound for anything else)."""
+    warehouse = None if has_control_chars(code) else repos.warehouses.get(code)
+    if warehouse is None or warehouse.kind != "company":
+        raise NotFound(f"找不到公司倉庫 {code}")
+    return content(repos, code)
+
+
+def check_qty(qty: int) -> int:
+    if not isinstance(qty, int) or isinstance(qty, bool) or not 1 <= qty <= MAX_QTY:
+        raise InvalidInput(f"數量必須是 1 到 {MAX_QTY:,} 的整數")
+    return qty
+
+
+def parse_qty(text: str) -> int:
+    """A quantity typed into a form: ASCII digits only, then the same range check as check_qty."""
+    text = text.strip()
+    if not (text.isascii() and text.isdigit() and len(text) <= 9):
+        raise InvalidInput(f"數量必須是 1 到 {MAX_QTY:,} 的整數")
+    return check_qty(int(text))

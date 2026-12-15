@@ -8,9 +8,11 @@ from itertools import islice
 
 from openpyxl import load_workbook
 
-from app.models import Item
+from app.gs1 import GS1Data, parse_gs1
+from app.models import Item, User
+from app.textutil import has_control_chars, strip_control_chars
 from app.repositories import Repositories
-from app.services.errors import ReportFormatError
+from app.services.errors import GtinConflict, NotFound, ReportFormatError
 
 TRACKED_WAREHOUSES = ("冠亞暫存倉", "天誠寄存倉", "林口長庚", "台北長庚", "基隆長庚")
 
@@ -176,4 +178,48 @@ def import_items(repos: Repositories, rows: list[EcRow]) -> tuple[int, int]:
 
 
 def search_items(repos: Repositories, q: str, limit: int = 20) -> list[Item]:
-    return repos.items.search(q.strip(), limit=limit)
+    return repos.items.search(strip_control_chars(q).strip(), limit=limit)
+
+
+@dataclass
+class ScanResult:
+    data: GS1Data
+    item: Item | None  # None: this GTIN is not bound to a master item yet
+
+
+def resolve_scan(repos: Repositories, raw: str) -> ScanResult:
+    """Parse scanner text (raises GS1Error) and look up the item its GTIN is bound to."""
+    data = parse_gs1(raw)
+    binding = repos.gtins.get(data.gtin)
+    return ScanResult(data, repos.items.get(binding.item_code) if binding else None)
+
+
+def bind_gtin(repos: Repositories, gtin: str, item_code: str, user: User) -> None:
+    """Bind a GTIN to a master item. One-to-one: a conflict on either side is refused."""
+    if has_control_chars(item_code):
+        raise NotFound("找不到品項")
+    item = repos.items.get(item_code)
+    if item is None or not item.registered:
+        raise NotFound(f"找不到品項 {item_code}")
+    user_id = user.id
+    if _binding_exists_or_conflicts(repos, gtin, item_code):
+        return
+    if repos.gtins.add(gtin, item_code, user_id) is None:
+        # Another request bound one side between our check and our insert: look again.
+        if _binding_exists_or_conflicts(repos, gtin, item_code):
+            return
+        raise GtinConflict(f"GTIN {gtin} 或品項 {item_code} 剛被綁定")
+    repos.commit()
+
+
+def _binding_exists_or_conflicts(repos: Repositories, gtin: str, item_code: str) -> bool:
+    """True when this exact pair is already bound; raises GtinConflict when either side is taken."""
+    existing = repos.gtins.get(gtin)
+    if existing is not None:
+        if existing.item_code == item_code:
+            return True
+        raise GtinConflict(f"GTIN {gtin} 已綁定品項 {existing.item_code}")
+    other = repos.gtins.for_item(item_code)
+    if other is not None:
+        raise GtinConflict(f"品項 {item_code} 已綁定 GTIN {other.gtin}")
+    return False

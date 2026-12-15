@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}庫存 - 批號追蹤 PoC{% endblock %}
+{% block content %}
+<h1>公司倉庫庫存</h1>
+<ul>
+  {% for w in warehouses %}
+  <li><a href="/warehouses/{{ w.code | urlencode }}">{{ w.code }}</a></li>
+  {% endfor %}
+</ul>
+{% endblock %}

@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}入庫 - 批號追蹤 PoC{% endblock %}
+{% block content %}
+<h1>入庫</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" action="/inbound">
+  <p><label>原廠倉
+    <select name="from_wh">
+      {% for w in suppliers %}<option value="{{ w.code }}">{{ w.code }}</option>{% endfor %}
+    </select></label></p>
+  <p><label>公司倉庫
+    <select name="to_wh">
+      <option value="">自動帶出配對倉庫</option>
+      {% for w in companies %}<option value="{{ w.code }}">{{ w.code }}</option>{% endfor %}
+    </select></label></p>
+  <p><small>配對：{% for w in suppliers %}{{ w.code }} → {{ w.paired_with }}{% if not loop.last %}；{% endif %}{% endfor %}。改選其他公司倉庫會提醒並記錄在單據上。</small></p>
+  <p><button type="submit">開立入庫單</button></p>
+</form>
+
+<p><a href="/warehouses">查看公司倉庫庫存</a></p>
+
+<h2>入庫單</h2>
+{% if documents %}
+<table>
+  <thead><tr><th>單據編號</th><th>原廠倉</th><th>公司倉庫</th><th>狀態</th></tr></thead>
+  <tbody>
+    {% for d in documents %}
+    <tr>
+      <td><a href="/inbound/{{ d.id }}">{{ d.number }}</a></td><td>{{ d.from_wh }}</td><td>{{ d.to_wh }}</td>
+      <td>{{ "已送出" if d.status == "submitted" else "草稿" }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>尚無入庫單。</p>
+{% endif %}
+{% endblock %}

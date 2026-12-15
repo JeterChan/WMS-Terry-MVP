@@ -1,0 +1,40 @@
+{# Shown when a scanned GTIN is not bound to a master item yet. Variables: base (document URL), pending, pending_scan, items, q, reason #}
+<section>
+  <h2>新的條碼：請綁定品項</h2>
+  <p>GTIN {{ pending_scan.data.gtin }}，批號 {{ pending_scan.data.lot or "（無）" }}</p>
+
+  <h3>從品項主檔綁定</h3>
+  <form method="get" action="{{ base }}">
+    <input type="hidden" name="pending" value="{{ pending }}">
+    <input type="search" name="q" value="{{ q }}" placeholder="品項編碼或名稱">
+    <button type="submit">搜尋</button>
+  </form>
+  {% if items %}
+  <table>
+    <thead><tr><th>品項編碼</th><th>品項名稱</th><th>規格</th><th></th></tr></thead>
+    <tbody>
+      {% for item in items %}
+      <tr>
+        <td>{{ item.code }}</td><td>{{ item.name }}</td><td>{{ item.spec }}</td>
+        <td>
+          <form method="post" action="{{ base }}/bind">
+            <input type="hidden" name="raw" value="{{ pending }}">
+            <input type="hidden" name="item_code" value="{{ item.code }}">
+            <button type="submit">綁定並加入</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>找不到符合的品項。</p>
+  {% endif %}
+
+  <h3>主檔找不到</h3>
+  <form method="post" action="{{ base }}/unregistered">
+    <input type="hidden" name="raw" value="{{ pending }}">
+    <label>原因 <input name="reason" value="{{ reason }}" maxlength="500" size="40" required></label>
+    <button type="submit">以未建檔品項登錄</button>
+  </form>
+</section>

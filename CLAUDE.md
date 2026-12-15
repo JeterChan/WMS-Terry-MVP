@@ -11,7 +11,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Architecture
 
-Python 3.12 / FastAPI / Jinja2 + HTMX / SQLAlchemy 2 + Alembic. Layers, outermost first: `app/web/` (routes and templates, call services only) -> `app/services/` (business operations, first argument `repos: Repositories`) -> `app/repositories/` (the only code that runs queries) -> database. Movements are append-only (ADR 0001). Plan: `docs/plans/2026-12-14-lot-tracking-poc.md`.
+Python 3.12 / FastAPI / Jinja2 + HTMX / SQLAlchemy 2 + Alembic. Layers, outermost first: `app/web/` (routes and templates, call services only) -> `app/services/` (business operations, first argument `repos: Repositories`) -> `app/repositories/` (the only code that runs queries) -> database. Movements are append-only (ADR 0001). Inbound scanning (#4): `app/gs1.py` (pure GS1 parser), `services/catalog.py` (scan resolution, GTIN binding), `services/documents.py` (draft documents/lines, submit), `services/inventory.py` (movement ledger, location content); pages in `web/inbound_routes.py` and `web/warehouse_routes.py`. Plan: `docs/plans/2026-12-14-lot-tracking-poc.md`.
 
 ## Agent skills
 
