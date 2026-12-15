@@ -163,12 +163,13 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
         doc_id: DocId,
         pending: str = "",
         q: str = "",
+        source_tray: str = "",
         user: User = Depends(current_user),
         session: Session = Depends(get_session),
     ):
         repos = Repositories(session)
         doc = documents.get_document(repos, doc_id, kind)
-        return detail_page(request, repos, user, flow, doc, pending=pending, q=q.strip())
+        return detail_page(request, repos, user, flow, doc, pending=pending, q=q.strip(), source_tray=source_tray)
 
     @router.post(prefix + "/{doc_id}/scan")
     def scan_line(

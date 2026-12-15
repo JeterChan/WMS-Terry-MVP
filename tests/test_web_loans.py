@@ -460,3 +460,21 @@ def stand_in_return(repos, loan_id, keep):
 
 def loan_user(repos):
     return repos.users.get_by_username("alice")
+
+
+def test_the_source_tray_survives_the_bind_panel_its_search_and_the_expiry_prompt_after_binding(logged_in_client, repos, tray_s1):
+    make_tray(logged_in_client, ["L5"], tray_no="S2")
+    import_items(repos, [EcRow("B2", "骨板", "", {})])
+    other = "09876543210982"
+    path = open_loan(logged_in_client)
+    raw = lot_label("M1", EXPIRED, other)
+    r = post(logged_in_client, f"{path}/scan", raw=raw, source_tray="S2")
+    assert r.status_code == 200 and r.text.count('name="source_tray" value="S2"') >= 3  # search, unregistered, scan form
+    searched = logged_in_client.get(path, params={"pending": raw, "q": "骨板", "source_tray": "S2"})
+    assert 'name="item_code" value="B2"' in searched.text
+    assert searched.text.count('name="source_tray" value="S2"') >= 3  # search, bind button, unregistered, scan form
+    r = post(logged_in_client, f"{path}/bind", raw=raw, item_code="B2", source_tray="S2")
+    assert r.status_code == 400 and "效期剩不到一年，請填原因" in r.text
+    assert 'type="hidden" name="source_tray" value="S2"' in r.text
+    assert post(logged_in_client, f"{path}/scan", raw=raw, source_tray="S2", expiry_reason="急件").status_code == 303
+    assert loan_lines(repos, path)[1].source_tray == "S2"
