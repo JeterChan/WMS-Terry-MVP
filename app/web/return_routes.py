@@ -37,7 +37,7 @@ def _detail_page(request: Request, repos: Repositories, user: User, doc: Documen
         {
             "user": user,
             "doc": doc,
-            "loan": repos.documents.get(doc.loan_id),
+            "loan": returns.loan_of(repos, doc),
             "error": error,
         },
         status_code=status_code,

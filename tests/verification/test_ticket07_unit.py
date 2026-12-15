@@ -1410,7 +1410,7 @@ def test_the_movement_repository_still_only_adds_and_reads():
         for n, f in inspect.getmembers(MovementRepo, inspect.isfunction)
         if not n.startswith("_")
     }
-    assert public == {"add_many", "get", "sums", "trays"}
+    assert public == {"add_many", "by_document", "get", "sums", "trays"}  # by_document: read-only query added by ticket #8
     src = (APP / "repositories" / "movements.py").read_text()
     for forbidden in ("update(", "delete(", "insert(", ".merge("):
         assert forbidden not in src
@@ -1997,9 +1997,10 @@ def insert_old_loan_line(engine, with_reason=False):
         )
 
 
-def test_migration_0002_is_the_single_head_and_follows_0001():
+def test_migration_0002_follows_0001_and_ticket_8_adds_0003_as_the_single_head():
     script = ScriptDirectory.from_config(alembic_cfg("sqlite://"))
-    assert script.get_heads() == ["0002"]
+    assert script.get_heads() == ["0003"]
+    assert script.get_revision("0003").down_revision == "0002"
     assert script.get_revision("0002").down_revision == "0001"
 
 

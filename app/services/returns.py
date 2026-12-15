@@ -25,6 +25,7 @@ __all__ = [
     "submit_return",
     "replenishment_list",
     "get_return",
+    "loan_of",
     "parse_id",
     "parse_used",
     "open_loans",
@@ -76,6 +77,15 @@ def parse_used(text: str) -> int:
 
 def get_return(repos: Repositories, return_id: int) -> Document:
     return documents.get_document(repos, return_id, "return")
+
+
+def loan_of(repos: Repositories, doc: Document) -> Document:
+    """The loan a return belongs to."""
+    _require_return(doc)
+    loan = repos.documents.get(doc.loan_id)
+    if loan is None:
+        raise NotFound("找不到借出單")
+    return loan
 
 
 def start_return(repos: Repositories, loan_id: int, user: User) -> Document:
