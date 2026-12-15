@@ -132,7 +132,7 @@ def lock_draft(repos: Repositories, doc: Document) -> None:
         raise AlreadySubmitted("單據已送出，不能再修改")
 
 
-def _clean_reason(reason: str | None) -> str | None:
+def clean_reason(reason: str | None) -> str | None:
     reason = (reason or "").strip()
     if has_control_chars(reason):
         raise InvalidInput("原因不可包含控制字元")
@@ -145,7 +145,7 @@ def scan_item(repos: Repositories, scan: ScanResult, reason: str | None) -> Item
     """The master item a scan belongs to; an item missing from the master needs a reason."""
     if scan.item is not None:
         return scan.item
-    if _clean_reason(reason) is None:
+    if clean_reason(reason) is None:
         raise ReasonRequired("主檔找不到此品項，請填寫原因才能登錄")
     return repos.items.get_or_create_unregistered(scan.data.gtin)
 
@@ -159,11 +159,12 @@ def add_line(
     reason: str | None = None,
     source: str = "scan",
     source_tray: str | None = None,
+    expiry_reason: str | None = None,
 ) -> DocumentLine:
     """Add a scanned lot to a draft. An item missing from the master needs a reason."""
     _require_draft(doc)
     inventory.check_qty(qty)
-    reason = _clean_reason(reason)
+    reason = clean_reason(reason)
     item = scan_item(repos, scan, reason)
     lock_draft(repos, doc)
     line = repos.documents.add_line(
@@ -177,6 +178,7 @@ def add_line(
             source=source,
             source_tray=source_tray,
             reason=reason,
+            expiry_reason=expiry_reason,
         )
     )
     repos.commit()
@@ -202,7 +204,7 @@ def _require_editable(line: DocumentLine) -> None:
         raise InvalidInput("帶入行不能修改或刪除")
 
 
-def _lock_line(repos: Repositories, line: DocumentLine) -> DocumentLine:
+def lock_line(repos: Repositories, line: DocumentLine) -> DocumentLine:
     """Lock the line's draft document and reload the line; NotFound if another request deleted it."""
     line_id = line.id
     lock_draft(repos, line.document)
@@ -216,13 +218,13 @@ def _lock_line(repos: Repositories, line: DocumentLine) -> DocumentLine:
 def set_qty(repos: Repositories, line: DocumentLine, qty: int) -> None:
     _require_editable(line)
     qty = inventory.check_qty(qty)
-    _lock_line(repos, line).qty = qty
+    lock_line(repos, line).qty = qty
     repos.commit()
 
 
 def delete_line(repos: Repositories, line: DocumentLine) -> None:
     _require_editable(line)
-    repos.documents.delete_line(_lock_line(repos, line))
+    repos.documents.delete_line(lock_line(repos, line))
     repos.commit()
 
 

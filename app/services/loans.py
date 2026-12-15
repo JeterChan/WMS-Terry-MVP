@@ -1,11 +1,35 @@
 """Loans (借出單): one 出貨盤 shipped once from a company warehouse to a hospital warehouse."""
 
+from datetime import date, datetime, timedelta, timezone
+
 from app.models import Document, DocumentLine, User, utcnow
 from app.repositories import Repositories
 from app.services import documents, inventory
 from app.services.catalog import ScanResult
-from app.services.errors import AlreadySubmitted, EmptyDocument, InvalidInput, TrayAtHospital
+from app.services.errors import (
+    AlreadySubmitted,
+    EmptyDocument,
+    ExpiryReasonRequired,
+    InvalidInput,
+    TrayAtHospital,
+)
 from app.services.inventory import MoveSpec
+
+
+REMOVE_REASONS = ("效期換貨", "破損", "挪到其他出貨盤", "其他")
+
+
+def add_one_year(day: date) -> date:
+    """The same calendar day one year later; 2/29 becomes 2/28."""
+    try:
+        return day.replace(year=day.year + 1)
+    except ValueError:
+        return day.replace(year=day.year + 1, day=28)
+
+
+def expiry_warning(exp_date: date | None, today: date) -> bool:
+    """True when the expiry is earlier than today plus one year. No expiry date: nothing to check."""
+    return exp_date is not None and exp_date < add_one_year(today)
 
 
 def _require_draft(loan: Document) -> None:
@@ -47,28 +71,43 @@ def start_loan(repos: Repositories, from_wh: str, to_wh: str, tray_no: str, user
     return doc
 
 
+def taipei_today() -> date:
+    """Today's date on a Taiwan wall calendar (no daylight saving time)."""
+    return datetime.now(timezone(timedelta(hours=8))).date()
+
+
 def add_loan_scan(
-    repos: Repositories, loan: Document, scan: ScanResult, *, reason: str | None = None
+    repos: Repositories,
+    loan: Document,
+    scan: ScanResult,
+    *,
+    reason: str | None = None,
+    expiry_reason: str | None = None,
+    today: date | None = None,
 ) -> DocumentLine:
     """Take one scanned piece into a loan.
 
+    A piece expiring within a year is only taken with an `expiry_reason`, which stays on the line.
     A piece of a prefilled item+lot that is not fully confirmed yet only raises that line's
     confirmed count; anything else becomes a new line taken from loose stock.
     """
     _require_draft(loan)
+    expiry_reason = documents.clean_reason(expiry_reason)
+    if expiry_warning(scan.data.exp_date, today or taipei_today()):
+        if expiry_reason is None:
+            raise ExpiryReasonRequired("效期剩不到一年，請填原因")
+    else:
+        expiry_reason = None
     item_code = documents.scan_item(repos, scan, reason).code
-    candidates = [
-        line
-        for line in loan.lines
-        if line.source == "prefill" and (line.item_code, line.lot) == (item_code, scan.data.lot)
-    ]
-    if candidates:
-        documents.lock_draft(repos, loan)  # a confirmation counts only while the loan is a draft
-        for line in candidates:
+    documents.lock_draft(repos, loan)  # a confirmation counts only while the loan is a draft
+    for line in loan.lines:
+        if line.source == "prefill" and (line.item_code, line.lot) == (item_code, scan.data.lot):
             if repos.documents.confirm_one(line):
+                if expiry_reason is not None:
+                    line.expiry_reason = expiry_reason
                 repos.commit()
                 return line
-    return documents.add_line(repos, loan, scan, reason=reason)
+    return documents.add_line(repos, loan, scan, reason=reason, expiry_reason=expiry_reason)
 
 
 def submit_loan(repos: Repositories, loan: Document, user: User) -> None:

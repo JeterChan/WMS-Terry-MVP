@@ -301,3 +301,89 @@ def test_loans_are_found_as_loans_only(repos, user, tray_s1):
     assert documents.get_document(repos, loan.id, "loan") is loan
     with pytest.raises(NotFound):
         documents.get_document(repos, loan.id, "inbound")
+
+
+# --- #7 loan rules -------------------------------------------------------------------------------
+
+from datetime import date
+
+from app.services.errors import ExpiryReasonRequired
+
+TODAY = date(2026, 12, 15)
+
+
+def test_one_year_ahead_takes_feb_28_for_a_leap_day():
+    assert loans.add_one_year(date(2026, 12, 15)) == date(2027, 12, 15)
+    assert loans.add_one_year(date(2028, 2, 29)) == date(2029, 2, 28)
+    assert loans.add_one_year(date(2027, 2, 28)) == date(2028, 2, 28)
+
+
+def test_an_expiry_before_today_plus_one_year_warns_and_exactly_one_year_does_not():
+    assert loans.expiry_warning(date(2027, 12, 14), TODAY)
+    assert not loans.expiry_warning(date(2027, 12, 15), TODAY)
+    assert not loans.expiry_warning(date(2027, 12, 16), TODAY)
+    assert loans.expiry_warning(date(2020, 1, 1), TODAY)  # already expired warns too
+    assert not loans.expiry_warning(None, TODAY)  # manufacture-date-only items are not checked
+
+
+def test_on_a_leap_day_exactly_one_year_ahead_is_feb_28_and_does_not_warn():
+    leap = date(2028, 2, 29)
+    assert not loans.expiry_warning(date(2029, 2, 28), leap)
+    assert loans.expiry_warning(date(2029, 2, 27), leap)
+
+
+def test_a_piece_expiring_within_a_year_needs_a_reason_and_keeps_it_on_the_line(repos, user, tray_s1, scan):
+    loan = start(repos, user)
+    with pytest.raises(ExpiryReasonRequired) as e:
+        loans.add_loan_scan(repos, loan, scan("L3", exp="270601"), today=TODAY)
+    assert str(e.value) == "效期剩不到一年，請填原因"
+    assert [l.lot for l in loan.lines] == ["L1"]  # nothing was added
+    added = loans.add_loan_scan(repos, loan, scan("L3", exp="270601"), expiry_reason="  醫師指定  ", today=TODAY)
+    assert (added.lot, added.expiry_reason) == ("L3", "醫師指定")
+    loans.submit_loan(repos, loan, user)
+    assert tray(repos, "林口長庚", "S1") == {("A1", "L1"): 2, ("A1", "L3"): 1}
+
+
+def test_exactly_one_year_of_shelf_life_is_added_without_a_reason(repos, user, tray_s1, scan):
+    loan = start(repos, user)
+    line = loans.add_loan_scan(repos, loan, scan("L3", exp="271215"), today=TODAY)
+    assert line.expiry_reason is None
+
+
+def test_a_piece_with_only_a_manufacture_date_is_not_checked(repos, user, tray_s1):
+    from app.services.catalog import resolve_scan
+
+    loan = start(repos, user)
+    only_mfg = resolve_scan(repos, "(01)04719886972191(10)M1(11)200101")
+    line = loans.add_loan_scan(repos, loan, only_mfg, today=TODAY)
+    assert (line.mfg_date, line.exp_date, line.expiry_reason) == (date(2020, 1, 1), None, None)
+
+
+def test_a_reason_given_for_a_piece_that_needs_none_is_not_stored(repos, user, tray_s1, scan):
+    loan = start(repos, user)
+    line = loans.add_loan_scan(repos, loan, scan("L3", exp="300101"), expiry_reason="沒必要", today=TODAY)
+    assert line.expiry_reason is None
+
+
+def test_rescanning_a_near_expiry_prefilled_lot_also_needs_a_reason_and_confirms_with_it(repos, user, bound_item, scan):
+    put_in_tray(repos, user, lambda lot: scan(lot, exp="270601"), ["L1", "L1"])
+    loan = start(repos, user)
+    with pytest.raises(ExpiryReasonRequired):
+        loans.add_loan_scan(repos, loan, scan("L1", exp="270601"), today=TODAY)
+    assert loan.lines[0].confirmed_qty == 0
+    line = loans.add_loan_scan(repos, loan, scan("L1", exp="270601"), expiry_reason="急件", today=TODAY)
+    assert (line.source, line.confirmed_qty, line.expiry_reason) == ("prefill", 1, "急件")
+
+
+@pytest.mark.parametrize("bad", ["a\x00b", "a\tb", "a\x7fb", "x" * 501])
+def test_an_expiry_reason_is_checked_like_every_reason(repos, user, tray_s1, scan, bad):
+    loan = start(repos, user)
+    with pytest.raises(InvalidInput):
+        loans.add_loan_scan(repos, loan, scan("L3", exp="270601"), expiry_reason=bad, today=TODAY)
+    assert [l.lot for l in loan.lines] == ["L1"]
+
+
+def test_a_blank_expiry_reason_does_not_count(repos, user, tray_s1, scan):
+    loan = start(repos, user)
+    with pytest.raises(ExpiryReasonRequired):
+        loans.add_loan_scan(repos, loan, scan("L3", exp="270601"), expiry_reason="   ", today=TODAY)
