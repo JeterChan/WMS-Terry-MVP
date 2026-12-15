@@ -42,12 +42,12 @@ def user_with_password(repos):
 
 
 @pytest.fixture
-def app(session):
+def app(session, tmp_path):
     from app.config import Settings
     from app.db import get_session
     from app.main import create_app
 
-    application = create_app(Settings(secret_key="test-secret", database_url="sqlite://"))
+    application = create_app(Settings(secret_key="test-secret", database_url="sqlite://", photo_dir=str(tmp_path / "photos")))
 
     def use_test_session():
         yield session

@@ -155,3 +155,17 @@ class SupabasePhotoStore:
         r = self._send("DELETE", self._object("", key), "刪除")
         if r.status_code >= 300 and r.status_code != 404:
             raise PhotoStoreError(f"照片儲存服務回應 {r.status_code}（刪除）")
+
+
+def get_photo_store(settings) -> PhotoStore:
+    """The store the settings ask for. A Supabase backend without its URL and key is refused (never echoing them)."""
+    if settings.photo_backend == "supabase":
+        missing = [
+            name.upper()
+            for name in ("supabase_url", "supabase_service_key", "supabase_bucket")
+            if not getattr(settings, name).strip()
+        ]
+        if missing:
+            raise RuntimeError("PHOTO_BACKEND=supabase needs " + ", ".join(missing))
+        return SupabasePhotoStore(settings.supabase_url, settings.supabase_service_key, settings.supabase_bucket)
+    return LocalPhotoStore(settings.photo_dir)

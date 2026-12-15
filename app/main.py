@@ -7,6 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import Settings
+from app.photos import get_photo_store
 from app.services.errors import NotFound
 from app.web import (
     auth_routes,
@@ -49,6 +50,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if prod and (settings.secret_key == "dev" or len(settings.secret_key) < 32):
         raise RuntimeError("In prod, SECRET_KEY must be set to a random value of at least 32 characters")
     app = FastAPI(title="批號追蹤 PoC")
+    app.state.photo_store = get_photo_store(settings)
     app.middleware("http")(check_origin)
     app.add_exception_handler(NotFound, not_found_page)
     app.add_middleware(

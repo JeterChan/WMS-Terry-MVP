@@ -156,3 +156,38 @@ def test_supabase_unreachable_becomes_a_store_error():
     )
     with pytest.raises(PhotoStoreError):
         store.save(JPEG, "jpg")
+
+
+# --- choosing the store from settings ---------------------------------------------------------
+
+
+def test_the_backend_setting_picks_the_store(tmp_path):
+    from app.config import Settings
+    from app.photos import get_photo_store
+
+    local = get_photo_store(Settings(photo_backend="local", photo_dir=str(tmp_path / "p")))
+    assert isinstance(local, LocalPhotoStore) and local.directory == tmp_path / "p"
+    remote = get_photo_store(
+        Settings(photo_backend="supabase", supabase_url="https://x.supabase.co", supabase_service_key="k", supabase_bucket="b")
+    )
+    assert isinstance(remote, SupabasePhotoStore)
+
+
+@pytest.mark.parametrize("missing", ["supabase_url", "supabase_service_key"])
+def test_the_supabase_backend_refuses_to_start_without_its_settings(missing):
+    from app.config import Settings
+    from app.main import create_app
+
+    values = {"supabase_url": "https://x.supabase.co", "supabase_service_key": "k-secret-value", "supabase_bucket": "b"}
+    values[missing] = ""
+    with pytest.raises(RuntimeError) as e:
+        create_app(Settings(secret_key="test-secret", photo_backend="supabase", **values))
+    assert "k-secret-value" not in str(e.value)
+
+
+def test_the_app_serves_photos_from_the_configured_store(tmp_path):
+    from app.config import Settings
+    from app.main import create_app
+
+    app = create_app(Settings(secret_key="test-secret", photo_dir=str(tmp_path / "ph")))
+    assert isinstance(app.state.photo_store, LocalPhotoStore) and app.state.photo_store.directory == tmp_path / "ph"
