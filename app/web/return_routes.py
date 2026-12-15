@@ -6,8 +6,9 @@ from app.auth import current_user
 from app.db import get_session
 from app.models import Document, User
 from app.repositories import Repositories
-from app.services import documents, returns
+from app.services import documents, photos, returns
 from app.web.document_flow import HANDLED, DocId, LineId, status_of
+from app.web.photo_routes import add_photo_upload_route
 from app.web.templating import templates
 
 router = APIRouter()
@@ -31,17 +32,28 @@ def _list_page(request: Request, repos: Repositories, user: User, *, status_code
 
 
 def _detail_page(request: Request, repos: Repositories, user: User, doc: Document, *, status_code=200, error=None):
+    store = request.app.state.photo_store
+    loan = returns.loan_of(repos, doc)
     return templates.TemplateResponse(
         request,
         "returns/detail.html",
         {
             "user": user,
             "doc": doc,
-            "loan": returns.loan_of(repos, doc),
+            "loan": loan,
+            "loan_photos": photos.photo_views(repos, store, loan),
+            "return_photos": photos.photo_views(repos, store, doc),
             "error": error,
         },
         status_code=status_code,
     )
+
+
+def _refuse_photos(request, repos, user, doc, status_code, message):
+    return _detail_page(request, repos, user, doc, status_code=status_code, error=message)
+
+
+add_photo_upload_route(router, "/returns", "return", _refuse_photos)
 
 
 @router.get("/returns")
