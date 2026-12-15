@@ -163,3 +163,42 @@ def test_tray_content_is_only_for_company_warehouses_and_sane_tray_numbers(repos
             inventory.tray_content(repos, "冠亞暫存倉", bad_tray)
     assert inventory.tray_content(repos, "冠亞暫存倉", "從沒用過") == []
 
+
+
+def baseline_tray(repos, user, scan, company, tray_no, lots):
+    doc = new_baseline(repos, user, company=company, tray_no=tray_no)
+    for lot in lots:
+        documents.add_line(repos, doc, scan(lot))
+    documents.submit_simple(repos, doc, user)
+    return doc
+
+
+def test_trays_lists_where_each_tray_is_with_its_piece_count(repos, user, bound_item, scan):
+    baseline_tray(repos, user, scan, "冠亞暫存倉", "S2", ["L1", "L1", "L2"])
+    baseline_tray(repos, user, scan, "冠亞暫存倉", "S1", ["L1"])
+    baseline_tray(repos, user, scan, "天誠寄存倉", "T9", ["L3"])
+    found = [(t.warehouse, t.tray_no, t.qty, t.lots) for t in inventory.trays(repos)]
+    assert found == [("冠亞暫存倉", "S1", 1, 1), ("冠亞暫存倉", "S2", 3, 2), ("天誠寄存倉", "T9", 1, 1)]
+
+
+def test_trays_has_nothing_before_any_baseline_is_submitted(repos, user, bound_item, scan):
+    doc = new_baseline(repos, user)
+    documents.add_line(repos, doc, scan("L1"))
+    assert inventory.trays(repos) == []
+
+
+def test_loose_stock_is_not_a_tray(repos, user, bound_item, scan):
+    doc = documents.create_inbound(repos, "冠亞倉", None, user)
+    documents.add_line(repos, doc, scan("L1"))
+    documents.submit_simple(repos, doc, user)
+    assert inventory.trays(repos) == []
+
+
+def test_find_tray_says_where_the_tray_is(repos, user, bound_item, scan):
+    baseline_tray(repos, user, scan, "冠亞暫存倉", "S1", ["L1"])
+    baseline_tray(repos, user, scan, "天誠寄存倉", "S1", ["L1", "L1"])  # same number in another warehouse
+    baseline_tray(repos, user, scan, "冠亞暫存倉", "S2", ["L1"])
+    assert [(t.warehouse, t.qty) for t in inventory.trays(repos, "S1")] == [("冠亞暫存倉", 1), ("天誠寄存倉", 2)]
+    assert inventory.trays(repos, " S1 ") == inventory.trays(repos, "S1")
+    assert inventory.trays(repos, "S3") == []
+    assert inventory.trays(repos, "a\x00b") == []

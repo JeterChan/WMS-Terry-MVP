@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from app.models import Document, Movement, User, Warehouse
-from app.repositories import ANY_TRAY, AnyTray, LotBalance, Repositories
+from app.repositories import ANY_TRAY, AnyTray, LotBalance, Repositories, TrayLocation
 from app.services.errors import InvalidInput, NotFound
 from app.textutil import has_control_chars
 
@@ -65,6 +65,16 @@ def company_warehouse_content(repos: Repositories, code: str) -> list[LotBalance
     if warehouse is None or warehouse.kind != "company":
         raise NotFound(f"找不到公司倉庫 {code}")
     return content(repos, code)
+
+
+def trays(repos: Repositories, tray_no: str | None = None) -> list[TrayLocation]:
+    """Which 出貨盤 exist and where each one is now; with `tray_no`, only where that tray is."""
+    if tray_no is not None:
+        try:
+            tray_no = clean_tray_no(tray_no)
+        except InvalidInput:
+            return []
+    return repos.movements.trays(tray_no)
 
 
 def clean_tray_no(text: str | None) -> str:

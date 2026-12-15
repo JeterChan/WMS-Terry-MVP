@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from datetime import date
 
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, case, func, select, union_all
 from sqlalchemy.orm import Session
 
 from app.models import Item, Movement
@@ -25,6 +25,16 @@ class LotBalance:
     exp_date: date | None
     qty: int
     item_name: str = ""
+
+
+@dataclass
+class TrayLocation:
+    """A 出貨盤 and where it currently is: net pieces and number of item+lot rows it holds there."""
+
+    warehouse: str
+    tray_no: str
+    qty: int
+    lots: int
 
 
 class MovementRepo:
@@ -76,3 +86,47 @@ class MovementRepo:
             LotBalance(code, lot, mfg, exp, int(qty), name)
             for code, lot, mfg, exp, qty, name in self.session.execute(stmt)
         ]
+
+    def trays(self, tray_no: str | None = None) -> list[TrayLocation]:
+        """Every (warehouse, tray) that currently holds something, optionally for one tray number.
+
+        Loose stock (tray=None) is not a tray. Per-lot balances that net to zero are left out.
+        """
+        inflow = select(
+            Movement.to_wh.label("wh"),
+            Movement.to_tray.label("tray"),
+            Movement.item_code,
+            Movement.lot,
+            Movement.mfg_date,
+            Movement.exp_date,
+            Movement.qty.label("qty"),
+        ).where(Movement.to_tray.is_not(None))
+        outflow = select(
+            Movement.from_wh,
+            Movement.from_tray,
+            Movement.item_code,
+            Movement.lot,
+            Movement.mfg_date,
+            Movement.exp_date,
+            -Movement.qty,
+        ).where(Movement.from_tray.is_not(None))
+        if tray_no is not None:
+            inflow = inflow.where(Movement.to_tray == tray_no)
+            outflow = outflow.where(Movement.from_tray == tray_no)
+        flows = union_all(inflow, outflow).subquery()
+        per_lot = (
+            select(
+                flows.c.wh,
+                flows.c.tray,
+                func.sum(flows.c.qty).label("qty"),
+            )
+            .group_by(flows.c.wh, flows.c.tray, flows.c.item_code, flows.c.lot, flows.c.mfg_date, flows.c.exp_date)
+            .having(func.sum(flows.c.qty) != 0)
+            .subquery()
+        )
+        stmt = (
+            select(per_lot.c.wh, per_lot.c.tray, func.sum(per_lot.c.qty), func.count())
+            .group_by(per_lot.c.wh, per_lot.c.tray)
+            .order_by(per_lot.c.wh, per_lot.c.tray)
+        )
+        return [TrayLocation(wh, tray, int(qty), int(lots)) for wh, tray, qty, lots in self.session.execute(stmt)]
