@@ -195,6 +195,9 @@ def test_env_var_prod_without_secret_refuses_to_start(monkeypatch):
 def test_env_var_prod_with_strong_secret_starts(monkeypatch):
     monkeypatch.setenv("ENV", "prod")
     monkeypatch.setenv("SECRET_KEY", "k" * 40)
+    monkeypatch.setenv("PHOTO_BACKEND", "supabase")
+    monkeypatch.setenv("SUPABASE_URL", "https://x.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", "k")
     create_app(Settings(_env_file=None))
 
 
