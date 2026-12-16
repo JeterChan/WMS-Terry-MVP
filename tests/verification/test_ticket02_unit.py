@@ -358,11 +358,6 @@ def test_anonymous_never_gets_page_content_from_any_nav_target(client):
     assert client.get("/", follow_redirects=False).headers["location"] == "/login"
 
 
-@pytest.mark.xfail(
-    reason="Nav targets other than '/' are pages of later tickets and currently 404 for anonymous "
-    "visitors instead of redirecting to /login. Observation, not a #2 defect.",
-    strict=False,
-)
 def test_anonymous_any_nav_target_redirects_to_login(client):
     """Acceptance: 'unauthenticated browsing of ANY page goes to the login page'."""
     for href in NAV_HREFS:

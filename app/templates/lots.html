@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}批號查詢 - 批號追蹤 PoC{% endblock %}
+{% block content %}
+<h1>批號查詢</h1>
+<form method="get" action="/lots">
+  <p>
+    <label>批號 <input type="search" name="lot" value="{{ typed }}" maxlength="50" size="24" required autofocus></label>
+    <button type="submit">查詢</button>
+  </p>
+</form>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+{% if trace is not none %}
+  {% if not trace.movements %}
+  <p>找不到批號 {{ lot }} 的任何異動紀錄。批號要完全相同（英文大小寫也要一致）。</p>
+  {% else %}
+  <h2>目前位置</h2>
+  {% if trace.current %}
+  <table>
+    <thead><tr><th>品項編碼</th><th>品項名稱</th><th>倉庫</th><th>出貨盤</th><th>數量</th></tr></thead>
+    <tbody>
+      {% for c in trace.current %}
+      <tr>
+        <td>{{ c.item_code }}</td><td>{{ c.item_name }}</td>
+        <td>{{ c.warehouse }}{% if c.kind in ("opening", "supplier", "consumed") %}（{{ {"opening": "期初的對沖", "supplier": "原廠倉", "consumed": "已用掉"}[c.kind] }}）{% endif %}</td>
+        <td>{% if c.tray_no is not none %}{% if c.kind in ("company", "hospital") %}<a href="{{ c.tray_no | tray_url(c.warehouse) }}">{{ c.tray_no }}</a>{% else %}{{ c.tray_no }}{% endif %}{% endif %}</td>
+        <td{% if c.qty < 0 %} class="error"{% endif %}>{{ c.qty }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p><small>負數表示紀錄不完整（例如入庫前就已借出），差異會在對帳時列出。</small></p>
+  {% else %}
+  <p>各處加總都是 0，這個批號目前不在任何地方。</p>
+  {% endif %}
+
+  <h2>所有異動（由舊到新）</h2>
+  <table>
+    <thead><tr><th>時間</th><th>單據</th><th>品項</th><th>批號</th><th>從</th><th>到</th><th>數量</th><th>操作者</th><th>更正</th></tr></thead>
+    <tbody>
+      {% for m in trace.movements %}
+      <tr>
+        <td>{{ m.created_at | taipei }}</td>
+        <td>{% if m.document %}<a href="{{ m.document | document_url }}">{{ m.document.number }}</a>{% endif %}</td>
+        <td>{{ m.item_code }}</td>
+        <td>{{ m.lot or "" }}</td>
+        <td>{{ m.from_wh }}{% if m.from_tray is not none %}・{% if trace.kinds.get(m.from_wh) in ("company", "hospital") %}<a href="{{ m.from_tray | tray_url(m.from_wh) }}">{{ m.from_tray }}</a>{% else %}{{ m.from_tray }}{% endif %}{% endif %}</td>
+        <td>{{ m.to_wh }}{% if m.to_tray is not none %}・{% if trace.kinds.get(m.to_wh) in ("company", "hospital") %}<a href="{{ m.to_tray | tray_url(m.to_wh) }}">{{ m.to_tray }}</a>{% else %}{{ m.to_tray }}{% endif %}{% endif %}</td>
+        <td>{{ m.qty }}</td>
+        <td>{{ m.operator.display_name or m.operator.username }}</td>
+        <td>
+          {% if m.reverses_id %}沖銷 #{{ m.reverses_id }}{% endif %}
+          {% if m.id in trace.reversed_by %}已沖銷（#{{ trace.reversed_by[m.id] }}）
+          {% else %}
+          <form method="post" action="/movements/{{ m.id }}/reverse" style="display:inline" onsubmit="return confirm('要沖銷這筆異動嗎？系統會新增一筆方向相反的紀錄，原紀錄不會被修改。')">
+            <button type="submit">沖銷</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p><small>記錯時按「沖銷」：系統新增一筆方向相反、指向原紀錄的異動，原紀錄不會被修改，同一筆只能沖銷一次。</small></p>
+  {% endif %}
+{% endif %}
+{% endblock %}

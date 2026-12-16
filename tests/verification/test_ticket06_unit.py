@@ -1560,6 +1560,7 @@ def test_the_movement_repository_is_still_append_only(repos, user, s1, session):
     assert public == {
         "add_many", "by_document", "get", "sums", "trays",
         "warehouse_item_totals",  # read-only query added by ticket #11
+        "by_lot", "reversals_of", "add_reversal",  # lot trace queries and the append of a reversal, ticket #12
     }  # by_document: read-only query added by ticket #8
     assert not [
         n

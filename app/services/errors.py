@@ -62,3 +62,7 @@ class NotSubmitted(ValueError):
 
 class PhotoTooLarge(ValueError):
     """An uploaded photo is over the size limit (message is shown to the user)."""
+
+
+class AlreadyReversed(ValueError):
+    """The movement was already reversed; one movement can be reversed once only (message is shown)."""

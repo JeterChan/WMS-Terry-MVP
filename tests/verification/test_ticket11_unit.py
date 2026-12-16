@@ -1937,6 +1937,9 @@ def test_the_movement_repository_gained_exactly_one_read_only_method():
         "sums",
         "trays",
         "warehouse_item_totals",
+        "by_lot",  # ticket #12: lot trace queries and the append of a reversal
+        "reversals_of",
+        "add_reversal",
     }
     src = inspect.getsource(MovementRepo.warehouse_item_totals)
     for forbidden in (

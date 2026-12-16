@@ -658,8 +658,9 @@ def test_an_empty_document_stays_a_draft(repos, user):
     assert doc.status == "draft" and doc.submitted_at is None
 
 
-def test_only_inbound_and_baseline_documents_can_be_submitted_with_submit_simple(repos, user):
-    doc = documents.create_document(repos, "exchange_out", "冠亞暫存倉", "冠亞倉", user)
+def test_only_inbound_exchange_and_baseline_documents_can_be_submitted_with_submit_simple(repos, user):
+    # ticket #12 made exchange_out a supported kind, so a loan stands in for "not supported"
+    doc = documents.create_document(repos, "loan", "冠亞暫存倉", "林口長庚", user, tray_no="S1")
     with pytest.raises(InvalidInput):
         documents.submit_simple(repos, doc, user)
 
@@ -816,6 +817,7 @@ def test_movement_repository_offers_no_way_to_change_or_remove_movements():
     assert public == {
         "add_many", "by_document", "get", "sums", "trays",
         "warehouse_item_totals",  # read-only query added by ticket #11
+        "by_lot", "reversals_of", "add_reversal",  # lot trace queries and the append of a reversal, ticket #12
     }  # by_document: read-only query added by ticket #8  # trays: read-only query added by ticket #5
     for banned in (
         "update",
@@ -943,7 +945,7 @@ def test_services_never_import_sqlalchemy_or_reach_the_session(name):
 
 
 def test_public_service_operations_take_repos_first():
-    pure = {"parse_ec_report", "parse_qty", "check_qty", "clean_tray_no"}
+    pure = {"parse_ec_report", "parse_qty", "check_qty", "clean_tray_no", "clean_lot"}
     for module in (documents, inventory, catalog):
         for name, fn in inspect.getmembers(module, inspect.isfunction):
             if fn.__module__ != module.__name__ or name.startswith("_") or name in pure:

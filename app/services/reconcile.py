@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from app.repositories import Repositories
 from app.services.catalog import TRACKED_WAREHOUSES, EcRow, parse_ec_report
 from app.services.errors import ReportFormatError
+from app.services.inventory import LotTrace, trace_lot  # noqa: F401  (the lot trace is read here too, as the plan lists it)
 from app.textutil import has_control_chars
 
 

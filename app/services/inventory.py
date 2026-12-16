@@ -6,7 +6,7 @@ from datetime import date
 
 from app.models import Document, Movement, User, Warehouse
 from app.repositories import ANY_TRAY, AnyTray, LotBalance, Repositories, TrayLocation
-from app.services.errors import InvalidInput, NotFound
+from app.services.errors import AlreadyReversed, InvalidInput, NotFound
 from app.textutil import has_control_chars
 
 Location = tuple[str, str | None]  # (warehouse code, tray number or None)
@@ -133,3 +133,122 @@ def parse_qty(text: str) -> int:
     if not (text.isascii() and text.isdigit() and len(text) <= 9):
         raise InvalidInput(f"數量必須是 1 到 {MAX_QTY:,} 的整數")
     return check_qty(int(text))
+
+
+# ----------------------------------------------------------------------------- lot trace and reversal
+
+MAX_LOT_LENGTH = 50
+KIND_ORDER = ("company", "hospital", "consumed", "supplier", "opening")  # real stock first, bookkeeping places last
+
+
+def clean_lot(text: str | None) -> str:
+    """A 批號 typed by hand: trimmed, zero-width characters removed, bounded, no control characters.
+
+    Case and every other character are kept exactly as typed, so it matches the stored lot text exactly.
+    """
+    lot = (text or "").translate(_INVISIBLE).strip()
+    if not lot:
+        raise InvalidInput("請輸入批號")
+    if has_control_chars(lot) or any(c in lot for c in _LINE_SEPARATORS):
+        raise InvalidInput("批號不可包含控制字元")
+    if len(lot) > MAX_LOT_LENGTH:
+        raise InvalidInput(f"批號不可超過 {MAX_LOT_LENGTH} 字")
+    return lot
+
+
+@dataclass
+class LotLocation:
+    """Where a lot is now: net pieces of one item in one warehouse (and tray), not zero."""
+
+    item_code: str
+    item_name: str
+    warehouse: str
+    kind: str  # the warehouse's kind: company, hospital, consumed, supplier, opening
+    tray_no: str | None
+    qty: int
+
+
+@dataclass
+class LotTrace:
+    movements: list[Movement]  # oldest first, reversals included
+    current: list[LotLocation]
+    reversed_by: dict[int, int]  # movement id -> id of the movement that reverses it
+    kinds: dict[str, str]  # warehouse code -> kind, for the places the trace mentions
+
+
+def lot_history(repos: Repositories, lot: str) -> list[Movement]:
+    """Every movement of a lot, in every warehouse, tray and document, oldest first (read only)."""
+    return repos.movements.by_lot(clean_lot(lot))
+
+
+def trace_lot(repos: Repositories, lot: str) -> LotTrace:
+    """A lot's whole flow and where it is now. Read only: nothing is written."""
+    movements = lot_history(repos, lot)
+    balances: dict[tuple[str, str, str | None], int] = {}
+    for m in movements:
+        out_key, in_key = (m.item_code, m.from_wh, m.from_tray), (m.item_code, m.to_wh, m.to_tray)
+        balances[out_key] = balances.get(out_key, 0) - m.qty
+        balances[in_key] = balances.get(in_key, 0) + m.qty
+    kinds = {w.code: w.kind for w in repos.warehouses.list()}
+    names: dict[str, str] = {}
+    current = []
+    for (item_code, warehouse, tray_no), qty in balances.items():
+        if qty == 0:
+            continue
+        if item_code not in names:
+            item = repos.items.get(item_code)
+            names[item_code] = item.name if item else ""
+        current.append(LotLocation(item_code, names[item_code], warehouse, kinds.get(warehouse, ""), tray_no, qty))
+    current.sort(
+        key=lambda c: (
+            KIND_ORDER.index(c.kind) if c.kind in KIND_ORDER else len(KIND_ORDER),
+            c.item_code,
+            c.warehouse,
+            c.tray_no or "",
+        )
+    )
+    return LotTrace(movements, current, repos.movements.reversals_of([m.id for m in movements]), kinds)
+
+
+def get_movement(repos: Repositories, movement_id: int) -> Movement:
+    movement = repos.movements.get(movement_id) if isinstance(movement_id, int) and movement_id >= 1 else None
+    if movement is None:
+        raise NotFound("找不到這筆異動紀錄")
+    return movement
+
+
+def reverse(repos: Repositories, movement: Movement | int, user: User) -> Movement:
+    """Correct a wrong movement by appending its opposite; the original is never touched.
+
+    The new movement runs the other way, carries the same item, lot, dates, quantity and document,
+    and points at the original. A movement can be reversed once; a reversal may itself be reversed once.
+    """
+    movement_id = movement if isinstance(movement, int) and not isinstance(movement, bool) else getattr(movement, "id", None)
+    original = get_movement(repos, movement_id)
+    # Queue behind every other writer of these warehouses (loans, returns, other reversals) so that two
+    # simultaneous reversals of one movement meet one after the other; the unique index is the backstop.
+    repos.warehouses.lock([original.from_wh, original.to_wh])
+    if repos.movements.reversals_of([original.id]):
+        repos.rollback()
+        raise AlreadyReversed("這筆異動已經沖銷過，不能再沖銷")
+    reversal = repos.movements.add_reversal(
+        Movement(
+            document_id=original.document_id,
+            item_code=original.item_code,
+            lot=original.lot,
+            mfg_date=original.mfg_date,
+            exp_date=original.exp_date,
+            qty=original.qty,
+            from_wh=original.to_wh,
+            from_tray=original.to_tray,
+            to_wh=original.from_wh,
+            to_tray=original.from_tray,
+            reverses_id=original.id,
+            created_by=user.id,
+        )
+    )
+    if reversal is None:
+        repos.rollback()
+        raise AlreadyReversed("這筆異動已經沖銷過，不能再沖銷")
+    repos.commit()
+    return reversal

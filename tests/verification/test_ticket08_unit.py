@@ -920,6 +920,7 @@ def test_the_movement_repository_is_still_append_only_and_by_document_only_selec
     assert public == {
         "add_many", "by_document", "get", "sums", "trays",
         "warehouse_item_totals",  # read-only query added by ticket #11
+        "by_lot", "reversals_of", "add_reversal",  # lot trace queries and the append of a reversal, ticket #12
     }
     src = (APP / "repositories" / "movements.py").read_text()
     for forbidden in ("update(", "delete(", "insert(", ".merge("):
@@ -1465,10 +1466,11 @@ def insert_loan_and_returns(engine, returns_for_loan=1):
             )
 
 
-def test_migration_0003_is_the_single_head_after_0002():
+def test_migration_0003_follows_0002_and_ticket_12_adds_0004_as_the_single_head():
     script = ScriptDirectory.from_config(alembic_cfg("sqlite://"))
     assert (
-        script.get_heads() == ["0003"]
+        script.get_heads() == ["0004"]
+        and script.get_revision("0004").down_revision == "0003"
         and script.get_revision("0003").down_revision == "0002"
     )
 

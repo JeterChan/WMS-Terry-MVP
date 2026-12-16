@@ -24,6 +24,7 @@ PREFIX = {"inbound": "IN", "baseline": "BASE", "exchange_out": "EXC", "loan": "O
 ROUTES = {
     "inbound": ("supplier", "company"),
     "baseline": ("opening", "company"),
+    "exchange_out": ("company", "supplier"),
     "loan": ("company", "hospital"),
     "return": ("hospital", "company"),
 }
@@ -90,6 +91,22 @@ def create_document(
 def create_inbound(repos: Repositories, supplier: str, company: str | None, user: User) -> Document:
     """New inbound document; the company warehouse defaults to the supplier's paired one."""
     return create_document(repos, "inbound", supplier, company or paired_company(repos, supplier), user)
+
+
+def paired_supplier(repos: Repositories, company_code: str) -> str:
+    """The supplier warehouse that sends its stock into this company warehouse (an exchange goes back to it)."""
+    company = None if has_control_chars(company_code) else repos.warehouses.get(company_code)
+    if company is None or company.kind != "company":
+        raise InvalidInput(f"{company_code} 不是公司倉庫")
+    for supplier in repos.warehouses.list("supplier"):
+        if supplier.paired_with == company.code:
+            return supplier.code
+    raise InvalidInput(f"{company_code} 沒有配對的原廠倉")
+
+
+def create_exchange(repos: Repositories, company: str, user: User) -> Document:
+    """New 換貨 document: loose stock of a company warehouse goes back to its paired supplier warehouse."""
+    return create_document(repos, "exchange_out", company, paired_supplier(repos, company), user)
 
 
 def create_baseline(repos: Repositories, company: str, tray_no: str, user: User) -> Document:
@@ -218,12 +235,13 @@ def delete_line(repos: Repositories, line: DocumentLine) -> None:
 
 
 def submit_simple(repos: Repositories, doc: Document, user: User) -> None:
-    """Submit an inbound or baseline document: lock it and move every line to its destination.
+    """Submit an inbound, exchange or baseline document: lock it and move every line to its destination.
 
-    Inbound goes from the supplier warehouse into the company warehouse (loose stock); baseline
-    goes from 期初 into the company warehouse's 出貨盤.
+    Inbound goes from the supplier warehouse into the company warehouse (loose stock); an exchange
+    goes the other way, from the company warehouse's loose stock back to the supplier warehouse;
+    baseline goes from 期初 into the company warehouse's 出貨盤.
     """
-    if doc.kind not in ("inbound", "baseline"):
+    if doc.kind not in ("inbound", "exchange_out", "baseline"):
         raise InvalidInput(f"不支援送出 {doc.kind} 單據")
     _require_draft(doc)
     lock_draft(repos, doc)  # from here on the lines cannot change under us

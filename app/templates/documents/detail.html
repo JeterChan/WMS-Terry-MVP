@@ -98,6 +98,8 @@
 <p>已送出，不能再修改。<a href="{{ doc.tray_no | tray_url(doc.to_wh) }}">查看出貨盤 {{ doc.tray_no }} 內容</a></p>
 {% elif doc.kind == "loan" %}
 <p>已送出，不能再修改。<a href="{{ doc.tray_no | tray_url(doc.to_wh) }}">查看 {{ doc.to_wh }} 的出貨盤 {{ doc.tray_no }} 內容</a>　<a href="{{ doc.tray_no | tray_url(doc.from_wh) }}">查看 {{ doc.from_wh }} 的出貨盤 {{ doc.tray_no }}</a></p>
+{% elif doc.kind == "exchange_out" %}
+<p>已送出，不能再修改。<a href="/warehouses/{{ doc.from_wh | urlencode }}">查看 {{ doc.from_wh }} 庫存</a></p>
 {% else %}
 <p>已送出，不能再修改。<a href="/warehouses/{{ doc.to_wh | urlencode }}">查看 {{ doc.to_wh }} 庫存</a></p>
 {% endif %}
