@@ -817,6 +817,7 @@ def test_movement_repository_offers_no_way_to_change_or_remove_movements():
     assert public == {
         "add_many", "by_document", "get", "sums", "trays",
         "warehouse_item_totals",  # read-only query added by ticket #11
+        "by_lot", "reversals_of", "add_reversal",  # lot trace queries and the append of a reversal, ticket #12
     }  # by_document: read-only query added by ticket #8  # trays: read-only query added by ticket #5
     for banned in (
         "update",
@@ -944,7 +945,7 @@ def test_services_never_import_sqlalchemy_or_reach_the_session(name):
 
 
 def test_public_service_operations_take_repos_first():
-    pure = {"parse_ec_report", "parse_qty", "check_qty", "clean_tray_no"}
+    pure = {"parse_ec_report", "parse_qty", "check_qty", "clean_tray_no", "clean_lot"}
     for module in (documents, inventory, catalog):
         for name, fn in inspect.getmembers(module, inspect.isfunction):
             if fn.__module__ != module.__name__ or name.startswith("_") or name in pure:

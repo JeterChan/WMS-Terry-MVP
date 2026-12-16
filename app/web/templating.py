@@ -38,3 +38,14 @@ templates.env.filters["taipei"] = taipei
 
 # Every reserved character is percent-encoded (including "/"), for a value carried inside a query string.
 templates.env.filters["quote_all"] = lambda value: quote(str(value), safe="")
+
+
+# The page of each kind of document, by its id.
+DOCUMENT_PREFIX = {
+    "inbound": "/inbound",
+    "baseline": "/baseline",
+    "exchange_out": "/exchange",
+    "loan": "/loans",
+    "return": "/returns",
+}
+templates.env.filters["document_url"] = lambda doc: f"{DOCUMENT_PREFIX[doc.kind]}/{doc.id}"

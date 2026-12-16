@@ -3199,8 +3199,8 @@ def test_a_404_for_a_logged_in_clerk_has_the_nav_and_the_button_for_every_kind_o
         "/warehouses/沒有這個倉",
         "/static/nothing.js",
         "/photos/" + "a" * 32 + ".jpg",
-        "/exchange",
-        "/lots",
+        "/exchange/999999",  # /exchange and /lots became real pages in ticket #12
+        "/inbound/999999",
     ):
         r = logged_in_client.get(path)
         assert r.status_code == 404, path

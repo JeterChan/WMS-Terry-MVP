@@ -102,6 +102,8 @@ class Movement(Base):
     """Append-only record of one lot moving between locations (ADR 0001)."""
 
     __tablename__ = "movements"
+    # A movement is reversed at most once (a backstop for the check in services.inventory.reverse).
+    __table_args__ = (Index("uq_movements_reverses_id", "reverses_id", unique=True),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     document_id: Mapped[int | None] = mapped_column(ForeignKey("documents.id"), nullable=True)
@@ -117,6 +119,9 @@ class Movement(Base):
     reverses_id: Mapped[int | None] = mapped_column(ForeignKey("movements.id"), nullable=True)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    document: Mapped["Document | None"] = relationship()
+    operator: Mapped["User"] = relationship()
 
 
 class Photo(Base):

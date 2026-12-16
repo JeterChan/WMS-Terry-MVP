@@ -22,6 +22,7 @@ from app.web import (
     inbound_routes,
     items_routes,
     loan_routes,
+    lot_routes,
     photo_routes,
     reconcile_routes,
     return_routes,
@@ -98,6 +99,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(loan_routes.router)
     app.include_router(return_routes.router)
     app.include_router(reconcile_routes.router)
+    app.include_router(lot_routes.router)
     app.include_router(photo_routes.router)
     app.include_router(feedback_routes.router)
     app.include_router(export_routes.router)

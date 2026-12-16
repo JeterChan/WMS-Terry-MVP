@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from sqlalchemy import and_, case, func, select, union_all
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import Item, Movement
@@ -60,6 +61,32 @@ class MovementRepo:
 
     def get(self, movement_id: int) -> Movement | None:
         return self.session.get(Movement, movement_id)
+
+    def by_lot(self, lot: str) -> list[Movement]:
+        """Every movement of this exact lot text, in every warehouse, tray and document, oldest first."""
+        return list(
+            self.session.scalars(select(Movement).where(Movement.lot == lot).order_by(Movement.created_at, Movement.id))
+        )
+
+    def reversals_of(self, movement_ids: list[int]) -> dict[int, int]:
+        """Which of these movements were reversed: original id -> id of the movement that reverses it."""
+        if not movement_ids:
+            return {}
+        stmt = select(Movement.reverses_id, Movement.id).where(Movement.reverses_id.in_(movement_ids))
+        return {original: reversal for original, reversal in self.session.execute(stmt)}
+
+    def add_reversal(self, row: Movement) -> Movement | None:
+        """Append a movement that reverses `row.reverses_id`; None when that one was reversed already.
+
+        The unique index on `reverses_id` decides a race between two reversals of the same movement:
+        the loser's insert is undone (inside a savepoint, so nothing else is lost) and reports None.
+        """
+        try:
+            with self.session.begin_nested():
+                self.session.add(row)
+        except IntegrityError:
+            return None
+        return row
 
     def by_document(self, document_id: int) -> list[Movement]:
         """The movements a document wrote, in the order they were written."""
