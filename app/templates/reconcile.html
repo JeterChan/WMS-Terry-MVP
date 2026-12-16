@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}對帳 - 批號追蹤 PoC{% endblock %}
+{% block content %}
+<h1>對帳</h1>
+
+<section>
+  <h2>上傳 EC「按倉庫庫存」報表</h2>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <form method="post" action="/reconcile" enctype="multipart/form-data">
+    <input type="file" name="file" accept=".xlsx,.csv" required>
+    <button type="submit">上傳對帳</button>
+  </form>
+  <p><small>比對 {{ warehouses | join("、") }}；原廠倉不參與。支援 xlsx 與 CSV（UTF-8 或 cp950）。對帳只讀取，不會改動任何資料。</small></p>
+</section>
+
+{% if result %}
+<section>
+  <h2>差異</h2>
+  {% if result.diffs %}
+  <p>報表共 {{ result.compared }} 個品項，{{ result.diffs | length }} 筆差異。</p>
+  <table>
+    <thead><tr><th>品項編碼</th><th>品項名稱</th><th>倉庫</th><th>EC 數量</th><th>PoC 數量</th></tr></thead>
+    <tbody>
+      {% for d in result.diffs %}
+      <tr><td>{{ d.item_code }}</td><td>{{ d.name }}</td><td>{{ d.warehouse }}</td><td>{{ d.ec_qty }}</td><td>{{ d.poc_qty }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="success">報表共 {{ result.compared }} 個品項，全部一致。</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

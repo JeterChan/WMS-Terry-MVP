@@ -112,3 +112,20 @@ def test_a_report_for_reconciling_must_have_a_column_for_every_tracked_warehouse
 def test_control_characters_in_a_report_row_are_refused(repos, code, name):
     with pytest.raises(ReportFormatError, match="控制字元"):
         reconcile(repos, [ec(code, name, 林口長庚=1)])
+
+
+def test_reconcile_report_reads_the_upload_and_counts_the_item_rows(repos, user, bound_item, scan):
+    from app.services.reconcile import reconcile_report
+
+    stock_loose(repos, user, scan, ["L1", "L2"])
+    data = (HEADER + "\nA1,脊椎螺釘,,2,0,1,0,0\nB2,另一品項,,0,0,0,0,0\n").encode()
+    result = reconcile_report(repos, data, "ec.csv")
+    assert result.compared == 2
+    assert result.diffs == [Diff("A1", "脊椎螺釘", HOSPITAL, 1, 0)]
+
+
+def test_a_report_without_any_item_row_is_refused_rather_than_read_as_all_zero(repos):
+    from app.services.reconcile import reconcile_report
+
+    with pytest.raises(ReportFormatError, match="沒有任何品項"):
+        reconcile_report(repos, (HEADER + "\n,,,,,,,\n").encode(), "ec.csv")

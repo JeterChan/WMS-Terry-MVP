@@ -6,7 +6,7 @@ Read-only: nothing here writes movements, items or documents.
 from dataclasses import dataclass
 
 from app.repositories import Repositories
-from app.services.catalog import TRACKED_WAREHOUSES, EcRow
+from app.services.catalog import TRACKED_WAREHOUSES, EcRow, parse_ec_report
 from app.services.errors import ReportFormatError
 from app.textutil import has_control_chars
 
@@ -45,3 +45,21 @@ def reconcile(repos: Repositories, rows: list[EcRow]) -> list[Diff]:
         for code, warehouse in sorted(ec.keys() | poc.keys(), key=lambda k: (k[0], order[k[1]]))
         if ec.get((code, warehouse), 0) != poc.get((code, warehouse), 0)
     ]
+
+
+@dataclass
+class ReconcileResult:
+    compared: int  # item rows read from the report
+    diffs: list[Diff]
+
+
+def reconcile_report(repos: Repositories, data: bytes, filename: str) -> ReconcileResult:
+    """Read an uploaded EC report (same hardened reader as the item import) and reconcile it.
+
+    The report must name all 5 tracked warehouses and hold at least one item row; an empty
+    report would read as "EC has nothing" and flag the whole ledger.
+    """
+    rows = parse_ec_report(data, filename, require_warehouses=True)
+    if not rows:
+        raise ReportFormatError("報表內沒有任何品項資料")
+    return ReconcileResult(len(rows), reconcile(repos, rows))
