@@ -795,7 +795,7 @@ def test_the_movement_repository_stays_append_only_and_trays_is_a_read_only_quer
         for n, _ in inspect.getmembers(MovementRepo, inspect.isfunction)
         if not n.startswith("_")
     }
-    assert public == {"add_many", "get", "sums", "trays"}
+    assert public == {"add_many", "by_document", "get", "sums", "trays"}  # by_document: read-only query added by ticket #8
     assert not [
         n
         for n in public

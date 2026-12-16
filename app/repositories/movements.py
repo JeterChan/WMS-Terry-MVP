@@ -51,6 +51,10 @@ class MovementRepo:
     def get(self, movement_id: int) -> Movement | None:
         return self.session.get(Movement, movement_id)
 
+    def by_document(self, document_id: int) -> list[Movement]:
+        """The movements a document wrote, in the order they were written."""
+        return list(self.session.scalars(select(Movement).where(Movement.document_id == document_id).order_by(Movement.id)))
+
     def sums(self, *, warehouse: str, tray: str | None | AnyTray = ANY_TRAY) -> list[LotBalance]:
         """Current content of a location: inflow minus outflow per item, lot and dates.
 
