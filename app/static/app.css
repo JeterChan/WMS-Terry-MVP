@@ -1,0 +1,126 @@
+/* 批號追蹤 PoC: one stylesheet for every page. No build step. */
+:root {
+  --ink: #14232e;
+  --muted: #4a5a66;
+  --line: #d5dde2;
+  --field: #9fb0bb;
+  --paper: #fff;
+  --surface: #f4f6f7;
+  --brand: #0d3b4c;
+  --accent: #0b5c75;
+  --on-brand: #b9dbe8;
+  --ok-bg: #d9f2e3;
+  --ok: #0b4f2a;
+  --danger: #b3261e;
+  --danger-bg: #fdecea;
+  --warn-bg: #fff1cc;
+  --warn: #5c3a00;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--surface); color: var(--ink); font-family: system-ui, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; font-size: 16px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+a { color: var(--accent); }
+h1 { font-size: 1.6rem; margin: .25rem 0 .75rem; }
+h2 { font-size: 1.2rem; margin: 1.5rem 0 .5rem; }
+h3 { font-size: 1rem; }
+:focus-visible { outline: 3px solid #e8a200; outline-offset: 2px; }
+
+input, select, textarea { font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--field); border-radius: 6px; padding: .45rem .7rem; min-height: 44px; max-width: 100%; }
+label { font-weight: 600; }
+label input, label select, label textarea { display: block; margin-top: .25rem; font-weight: 400; }
+button { font: inherit; min-height: 44px; padding: .4rem 1rem; border: 1px solid var(--field); border-radius: 6px; background: var(--paper); color: var(--ink); cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--paper); font-weight: 700; }
+button.danger { background: var(--danger); border-color: var(--danger); color: var(--paper); }
+
+nav { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; padding: .5rem 1rem; background: var(--ink); }
+nav a, nav button { color: var(--paper); text-decoration: none; background: none; border: 0; border-radius: 6px; font: inherit; min-height: 44px; padding: .55rem .8rem; }
+.at- nav a[href="/"], .at-inbound nav a[href="/inbound"], .at-baseline nav a[href="/baseline"], .at-exchange nav a[href="/exchange"],
+.at-loans nav a[href="/loans"], .at-returns nav a[href="/returns"], .at-items nav a[href="/items"], .at-reconcile nav a[href="/reconcile"],
+.at-lots nav a[href="/lots"], .at-export nav a[href="/export"] { background: var(--paper); color: var(--ink); font-weight: 700; }
+nav form { margin-left: auto; }
+
+main { padding: 1rem 1rem 5rem; max-width: 72rem; margin: 0 auto; }
+
+table { border-collapse: collapse; width: 100%; background: var(--paper); border-radius: 8px; }
+th, td { text-align: left; padding: .55rem .7rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
+th { font-weight: 600; color: var(--muted); font-size: .9rem; border-bottom: 2px solid var(--ink); }
+td form { margin: 0; }
+td form input, td form select { margin-right: .4rem; }
+td input[inputmode=numeric] { width: 5rem; }
+
+.error { background: var(--danger); color: var(--paper); border-radius: 8px; padding: .8rem 1rem; font-size: 1.15rem; font-weight: 700; }
+.success { background: var(--ok-bg); color: var(--ok); border-radius: 8px; padding: .8rem 1rem; }
+.note { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: .8rem 1rem; }
+
+.photos { display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; padding: 0; }
+.photos img { max-width: 100%; max-height: 14rem; border: 1px solid var(--line); border-radius: 6px; }
+.feedback-button { position: fixed; right: 1rem; bottom: 1rem; z-index: 10; background: var(--paper); color: var(--danger); border: 2px solid var(--danger); padding: .55rem 1rem; border-radius: 2rem; text-decoration: none; box-shadow: 0 2px 8px rgba(20, 35, 46, .25); }
+
+.tasks { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; padding: 0; list-style: none; }
+.tasks a { display: block; height: 100%; background: var(--paper); border: 2px solid var(--line); border-radius: 12px; padding: 1.25rem; text-decoration: none; color: var(--ink); }
+.tasks a:hover { border-color: var(--accent); }
+.tasks strong { display: block; font-size: 1.4rem; color: var(--accent); }
+
+/* ---- 借出工作台: fixed scan column, grouped list ------------------------- */
+main.bench { max-width: none; padding: 0; }
+.workbench { display: flex; flex-wrap: wrap; align-items: stretch; min-height: calc(100vh - 60px); }
+.bench-side { flex: 1 1 22rem; max-width: 100%; background: var(--brand); color: var(--paper); padding: 1.25rem; }
+.bench-side a { color: var(--on-brand); }
+.bench-side p { margin: .5rem 0; }
+.bench-side .route { font-size: 1.25rem; font-weight: 700; overflow-wrap: anywhere; }
+.bench-side label { display: block; margin: .5rem 0; }
+.bench-side h1 { font-size: 1.3rem; margin: .25rem 0; }
+#scan-form p:first-child { display: flex; align-items: flex-end; gap: .5rem; }
+#scan-form p:first-child label { flex: 1 1 auto; min-width: 0; margin: 0; }
+#scan-form p:first-child button[type=submit] { flex: none; width: auto; min-height: 64px; white-space: nowrap; }
+#scan-form p:nth-of-type(2) label { font-size: .85rem; font-weight: 400; }
+.bench-side input { width: 100%; }
+.bench-side input[name=raw] { font-size: 1.35rem; min-height: 64px; border: 0; }
+.bench-side button[type=submit] { width: 100%; }
+.bench-side .error { border: 2px solid var(--paper); font-size: 1.3rem; }
+.bench-side .note { font-weight: 600; }
+.workbench.busy .bench-side input[name=raw] { background: var(--surface); }
+.result { background: var(--ok-bg); color: var(--ok); border-radius: 10px; padding: .75rem 1rem; margin: .5rem 0; }
+.result p { margin: .25rem 0; }
+.result .lot { display: block; font-size: 2rem; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+.progress { margin: .5rem 0; }
+.progress progress { width: 100%; height: 14px; accent-color: #5fd39a; }
+.bench-side button.quiet { background: transparent; color: var(--on-brand); border-color: #7fb0c1; }
+.bench-side button.primary { background: var(--paper); border-color: var(--paper); color: var(--brand); font-size: 1.2rem; min-height: 56px; }
+.bench-main { flex: 999 1 36rem; min-width: 0; padding: 1.25rem 1.5rem 6rem; background: var(--paper); }
+
+/* One <tbody> per line: `order` groups them on screen while the DOM keeps the scan order. */
+table.lines { display: flex; flex-direction: column; }
+table.lines thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+table.lines tbody { display: block; order: 3; }
+table.lines tbody.g-act { order: 1; }
+table.lines tbody.g-pending { order: 2; }
+table.lines tbody.g-done { order: 4; color: var(--muted); }
+table.lines tbody.g-removed { order: 5; color: var(--muted); }
+table.lines tbody[data-head]::before { content: attr(data-head); display: block; font-size: 1.2rem; font-weight: 700; padding: 1.25rem .25rem .4rem; }
+table.lines tbody.g-act[data-head]::before { color: var(--danger); }
+table.lines tbody.g-done[data-head]::before { color: var(--ok); }
+table.lines tr { display: flex; flex-wrap: wrap; align-items: center; column-gap: 1rem; padding: .5rem .25rem; border-bottom: 1px solid var(--line); }
+table.lines tbody.g-act tr { background: var(--danger-bg); border: 2px solid var(--danger); border-radius: 8px; padding: .75rem; }
+table.lines tbody[data-status] tr::after { content: attr(data-status); font-weight: 700; color: var(--warn); }
+table.lines tbody.g-act tr::after { color: var(--danger); }
+table.lines td { display: block; border: 0; padding: .15rem 0; }
+table.lines td:empty { display: none; }
+table.lines td:nth-child(1) { flex: 0 0 5.5rem; font-size: .85rem; color: var(--muted); }
+table.lines td:nth-child(2) { flex: 1 1 12rem; font-weight: 700; }
+table.lines td:nth-child(3) { flex: 0 0 8rem; overflow-wrap: anywhere; }
+table.lines td:nth-child(3)::before { content: "批號 "; color: var(--muted); }
+table.lines td:nth-child(4):not(:empty)::before { content: "製造 "; color: var(--muted); }
+table.lines td:nth-child(5):not(:empty)::before { content: "效期 "; color: var(--muted); }
+table.lines td:nth-child(8):not(:empty)::before { content: "已確認 "; color: var(--muted); }
+table.lines td:nth-child(6) form input { width: 4.5rem; }
+table.lines td:nth-child(6):not(:has(form))::after { content: " 件"; }
+
+@media (min-width: 56rem) {
+  .bench-side { max-width: 26rem; position: sticky; top: 0; align-self: flex-start; min-height: 100vh; max-height: 100vh; overflow-y: auto; }
+}
+@media (max-width: 45rem) {
+  main:not(.bench) table { display: block; overflow-x: auto; }
+  nav form { margin-left: 0; }
+}

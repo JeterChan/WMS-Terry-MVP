@@ -12,7 +12,8 @@ from urllib.parse import quote
 import pytest
 from playwright.sync_api import Page, expect
 
-from test_ticket06_e2e import (  # noqa: F401  (fresh_server is a fixture)
+from test_ticket06_e2e import (
+    page_update,  # noqa: F401  (fresh_server is a fixture)
     CO,
     GTIN,
     ROOT,
@@ -54,7 +55,7 @@ def test_expiry_prompt_remove_and_borrowing_in_one_loan(page: Page, fresh_server
     # 移出此件 on one prefilled line, with a reason
     drop = page.locator("table tbody tr", has_text="DROP")
     drop.locator("select[name=reason]").select_option("破損")
-    with page.expect_navigation():
+    with page_update(page):
         drop.get_by_role("button", name="移出此件").click()
     assert any("DROP" in r and any("已移出：破損" in c for c in r) for r in table_rows(page))
     expect(page.locator("table tbody tr", has_text="DROP").get_by_role("button", name="移出此件")).to_have_count(0)
@@ -215,7 +216,7 @@ def test_remove_this_piece_with_each_reason_then_rescan_one(page: Page, fresh_se
     for lot, why in (("LA", "效期換貨"), ("LB", "破損"), ("LC", "挪到其他出貨盤"), ("LD", "其他")):
         row = page.locator("table tbody tr", has_text=lot)
         row.locator("select[name=reason]").select_option(why)
-        with page.expect_navigation():
+        with page_update(page):
             row.get_by_role("button", name="移出此件").click()
         (shown,) = rows_with(page, lot)
         assert f"已移出：{why}" in shown[8], lot
@@ -277,7 +278,7 @@ def test_borrowing_from_another_tray_keeps_the_scanner_focus(page: Page, fresh_s
     scan(page, tray_label("B2"))
     assert len(rows_with(page, "B2")) == 1 and rows_with(page, "B2")[0][6].startswith("補入（取自出貨盤 S-02")
     # the source tray link opens that tray; before submit nothing has left it
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("link", name="S-02").first.click()
     assert sorted(r[2] for r in table_rows(page)) == ["B1", "B2", "B3"]
     page.go_back()
@@ -392,7 +393,7 @@ def test_an_unlisted_item_borrowed_through_the_panel_keeps_its_source_tray(page:
     new_baseline(page, base, "S-02")
     scan(page, label("UL", gtin=GTIN3))
     page.locator("input[name=reason]").fill("新品尚未建檔")
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="以未建檔品項登錄").click()
     submit_document(page)
 
@@ -404,7 +405,7 @@ def test_an_unlisted_item_borrowed_through_the_panel_keeps_its_source_tray(page:
     scan(page, label("UL", gtin=GTIN3))
     expect(page.get_by_role("heading", name="新的條碼：請綁定品項")).to_be_visible()
     page.locator("input[name=reason]").fill("新品尚未建檔")
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="以未建檔品項登錄").click()
     (row,) = rows_with(page, "UL")
     assert "取自出貨盤 S-02" in row[6], f"the source tray was lost: {row[6]!r}"
@@ -430,7 +431,7 @@ def test_all_three_rules_in_one_urgent_loan_and_the_pages_after(page: Page, fres
     expect(page.locator(".error")).to_contain_text("此材料不在")
     drop = page.locator("table tbody tr", has_text="DROP")
     drop.locator("select[name=reason]").select_option("破損")
-    with page.expect_navigation():
+    with page_update(page):
         drop.get_by_role("button", name="移出此件").click()
     page.locator("input[name=source_tray]").click()
     page.keyboard.type("S-02")
@@ -457,7 +458,7 @@ def test_the_panel_search_round_trip_keeps_the_source_tray_in_a_real_browser(pag
     new_baseline(page, base, "S-02")
     scan(page, label("UL", gtin=GTIN3))
     page.locator("input[name=reason]").fill("新品尚未建檔")
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="以未建檔品項登錄").click()
     submit_document(page)
 
@@ -470,7 +471,7 @@ def test_the_panel_search_round_trip_keeps_the_source_tray_in_a_real_browser(pag
     expect(page.get_by_role("heading", name="新的條碼：請綁定品項")).to_be_visible()
     # the search is a GET: after it the panel is still there and every form still names the source tray
     page.locator("input[name=q]").fill("脊椎")
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="搜尋", exact=True).click()
     expect(page.get_by_role("heading", name="新的條碼：請綁定品項")).to_be_visible()
     assert page.locator("input[name=source_tray][type=hidden]").evaluate_all("els => els.map(e => e.value)") == [
@@ -478,7 +479,7 @@ def test_the_panel_search_round_trip_keeps_the_source_tray_in_a_real_browser(pag
     ] * page.locator("input[name=source_tray][type=hidden]").count()
     assert page.locator("input[name=source_tray][type=hidden]").count() >= 3  # search, bind (one item), unlisted
     page.locator("input[name=reason]").fill("新品尚未建檔")
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="以未建檔品項登錄").click()
     (row,) = rows_with(page, "UL")
     assert "取自出貨盤 S-02" in row[6]

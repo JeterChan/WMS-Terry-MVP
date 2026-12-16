@@ -111,6 +111,17 @@ class DocumentRepo:
         self.session.refresh(line)
         return result.rowcount == 1
 
+    def unconfirm_one(self, line: DocumentLine) -> bool:
+        """Take one confirmation back; False when the line has none. The caller holds the draft lock."""
+        result = self.session.execute(
+            update(DocumentLine)
+            .where(DocumentLine.id == line.id, DocumentLine.confirmed_qty > 0)
+            .values(confirmed_qty=DocumentLine.confirmed_qty - 1)
+            .execution_options(synchronize_session=False)
+        )
+        self.session.refresh(line)
+        return result.rowcount == 1
+
     def add_line(self, line: DocumentLine) -> DocumentLine:
         self.session.add(line)
         self.session.flush()

@@ -2,4 +2,9 @@
 {% block content %}
 <h1>批號追蹤 PoC</h1>
 <p>{{ user.display_name or user.username }}，您好。</p>
+<ul class="tasks">
+  <li><a href="/inbound"><strong>開入庫單</strong>原廠送來的材料進公司倉庫</a></li>
+  <li><a href="/loans"><strong>開借出單</strong>備好出貨盤送到醫院</a></li>
+  <li><a href="/returns"><strong>開退回單</strong>盤子回來，勾用掉的件數</a></li>
+</ul>
 {% endblock %}

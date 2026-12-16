@@ -11,6 +11,7 @@ from app.services.errors import (
     EmptyDocument,
     ExpiringSoon,
     InvalidInput,
+    StaleDraft,
     TrayAtHospital,
     WrongSourceWarehouse,
 )
@@ -35,7 +36,7 @@ def expiry_warning(exp_date: date | None, today: date) -> bool:
 
 def _require_draft(loan: Document) -> None:
     if loan.status != "draft":
-        raise AlreadySubmitted("單據已送出，不能再修改")
+        raise AlreadySubmitted.of(loan)
 
 
 def _refuse_if_at_hospital(repos: Repositories, tray_no: str) -> None:
@@ -170,6 +171,22 @@ def _refuse_if_expiring(loan: Document, today: date) -> None:
         raise ExpiringSoon("效期剩不到一年，不得借出，請先移出或刪除：" + "、".join(expiring))
 
 
+def _refuse_if_stale(repos: Repositories, loan: Document) -> None:
+    """The prefilled lines (removed ones included, they still leave the tray) must match what the tray holds now."""
+    prefilled: dict[tuple[str, str | None], int] = {}
+    for line in loan.lines:
+        if line.source == "prefill":
+            key = (line.item_code, line.lot)
+            prefilled[key] = prefilled.get(key, 0) + line.qty
+    held: dict[tuple[str, str | None], int] = {}
+    for b in inventory.tray_content(repos, loan.from_wh, loan.tray_no):
+        if b.qty > 0:
+            key = (b.item_code, b.lot)
+            held[key] = held.get(key, 0) + b.qty
+    if prefilled != held:
+        raise StaleDraft("出貨盤的內容在開單後有變動，請丟棄草稿後重新開立")
+
+
 def submit_loan(repos: Repositories, loan: Document, user: User, *, today: date | None = None) -> None:
     """Lock the loan and move every line from the company warehouse to the hospital warehouse.
 
@@ -189,10 +206,11 @@ def submit_loan(repos: Repositories, loan: Document, user: User, *, today: date 
         if all(line.removed for line in loan.lines):
             raise EmptyDocument("單據沒有任何要出貨的行，不能送出")
         _refuse_if_at_hospital(repos, loan.tray_no)
+        _refuse_if_stale(repos, loan)
         _refuse_if_expiring(loan, today or taipei_today())
         if not repos.documents.mark_submitted(loan, utcnow()):
             raise AlreadySubmitted("單據已送出")
-    except (TrayAtHospital, AlreadySubmitted, EmptyDocument, ExpiringSoon):
+    except (TrayAtHospital, AlreadySubmitted, EmptyDocument, ExpiringSoon, StaleDraft):
         repos.rollback()  # let go of the locks; nothing was written
         raise
     inventory.post(
@@ -253,6 +271,26 @@ def shortfall(repos: Repositories, warehouse: str, tray_no: str) -> list[LotBala
         if row.qty > 0:
             missing.append(row)
     return sorted(missing, key=lambda b: (b.item_code, b.lot or ""))
+
+
+def discard_draft(repos: Repositories, loan: Document) -> None:
+    """「丟棄草稿」: the draft is kept as a record but takes no more writes; nothing moves."""
+    _require_draft(loan)
+    documents.lock_draft(repos, loan)
+    loan.status = "discarded"
+    repos.commit()
+
+
+def undo_scan(repos: Repositories, line: DocumentLine) -> None:
+    """「復原這一件」: take back a confirmation on a prefilled line, or drop the line a scan added."""
+    _require_draft(line.document)
+    fresh = documents.lock_line(repos, line)
+    if fresh.source != "prefill":
+        repos.documents.delete_line(fresh)
+    elif not repos.documents.unconfirm_one(fresh):
+        repos.rollback()
+        raise InvalidInput("沒有可以復原的掃描")
+    repos.commit()
 
 
 def open_loans(repos: Repositories) -> list[Document]:

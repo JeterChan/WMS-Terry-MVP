@@ -28,6 +28,7 @@ from app.services.errors import (
     NotSubmitted,
     ReasonRequired,
     ReturnExists,
+    StaleDraft,
     TrayAtHospital,
     WrongSourceWarehouse,
 )
@@ -51,6 +52,7 @@ STATUS = {
     NotSubmitted: 409,
     WrongSourceWarehouse: 409,
     ExpiringSoon: 409,
+    StaleDraft: 409,
 }
 HANDLED = tuple(STATUS)
 
@@ -73,6 +75,7 @@ class Flow:
     page_extras: Callable | None = None
     # The page shows (and, on a draft, takes) photos.
     photos: bool = False
+    template: str = "documents/detail.html"
 
 
 def detail_page(
@@ -88,6 +91,7 @@ def detail_page(
     q: str = "",
     reason: str = "",
     source_tray: str = "",
+    last=None,
 ):
     """The document page; with `pending` it also shows the bind / unregistered panel for that scan.
 
@@ -102,7 +106,7 @@ def detail_page(
             error = error or str(e)
     return templates.TemplateResponse(
         request,
-        "documents/detail.html",
+        flow.template,
         {
             **(flow.page_extras(repos, doc) if flow.page_extras else {}),
             "user": user,
@@ -110,6 +114,9 @@ def detail_page(
             "flow": flow,
             "paired": documents.paired_company(repos, doc.from_wh) if doc.kind == "inbound" else None,
             "error": error,
+            # An HTMX post takes parts of this page; `last` is the line the scan just touched.
+            "hx": "HX-Request" in request.headers,
+            "last": last,
             "pending": pending if pending_scan else "",
             "pending_scan": pending_scan,
             "q": q,
@@ -122,14 +129,21 @@ def detail_page(
     )
 
 
+def done(request: Request, flow: Flow, doc: Document, *, last=None) -> RedirectResponse:
+    """After a successful change: back to the page. HTMX follows the redirect by itself, and is told
+    which line a scan touched so the page can show it."""
+    query = f"?last={last.id}" if last is not None and "HX-Request" in request.headers else ""
+    return RedirectResponse(f"{flow.prefix}/{doc.id}{query}", status_code=303)
+
+
 def add_document_routes(router: APIRouter, flow: Flow) -> None:
     """Register detail, scan, bind, unregistered, qty, delete and submit under flow.prefix."""
     prefix, kind = flow.prefix, flow.kind
     add_scan = flow.add_scan or documents.add_line
     submit_doc = flow.submit or documents.submit_simple
 
-    def back(doc: Document) -> RedirectResponse:
-        return RedirectResponse(f"{prefix}/{doc.id}", status_code=303)
+    def back(request: Request, repos: Repositories, user: User, doc: Document, last=None):
+        return done(request, flow, doc, last=last)
 
     def options(source_tray: str) -> dict:
         """The loan-rule fields of a scan form, as keyword arguments for the kind's add_scan."""
@@ -161,12 +175,16 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
         pending: str = "",
         q: str = "",
         source_tray: str = "",
+        last: int = 0,
         user: User = Depends(current_user),
         session: Session = Depends(get_session),
     ):
         repos = Repositories(session)
         doc = documents.get_document(repos, doc_id, kind)
-        return detail_page(request, repos, user, flow, doc, pending=pending, q=q.strip(), source_tray=source_tray)
+        touched = next((line for line in doc.lines if line.id == last), None)
+        return detail_page(
+            request, repos, user, flow, doc, pending=pending, q=q.strip(), source_tray=source_tray, last=touched
+        )
 
     @router.post(prefix + "/{doc_id}/scan")
     def scan_line(
@@ -184,10 +202,10 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
             result = catalog.resolve_scan(repos, raw)
             if result.item is None:  # first time this GTIN is seen: bind it or register it as unlisted
                 return detail_page(request, repos, user, flow, doc, pending=raw, source_tray=source_tray)
-            add_scan(repos, doc, result, **opts)
+            line = add_scan(repos, doc, result, **opts)
         except HANDLED as e:
             return refuse(request, repos, user, doc, e, source_tray)
-        return back(doc)
+        return back(request, repos, user, doc, line)
 
     @router.post(prefix + "/{doc_id}/bind")
     def bind_and_add(
@@ -203,12 +221,12 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
         doc = documents.get_document(repos, doc_id, kind)
         try:
             opts = options(source_tray)
-            documents.bind_and_add_line(
+            line = documents.bind_and_add_line(
                 repos, doc, raw, item_code, user, add=lambda r, d, scan: add_scan(r, d, scan, **opts)
             )
         except HANDLED as e:
             return refuse(request, repos, user, doc, e, source_tray, pending=raw)
-        return back(doc)
+        return back(request, repos, user, doc, line)
 
     @router.post(prefix + "/{doc_id}/unregistered")
     def add_unregistered(
@@ -224,10 +242,10 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
         doc = documents.get_document(repos, doc_id, kind)
         try:
             opts = options(source_tray)
-            add_scan(repos, doc, catalog.resolve_scan(repos, raw), reason=reason, **opts)
+            line = add_scan(repos, doc, catalog.resolve_scan(repos, raw), reason=reason, **opts)
         except HANDLED as e:
             return refuse(request, repos, user, doc, e, source_tray, reason=reason, pending=raw)
-        return back(doc)
+        return back(request, repos, user, doc, line)
 
     @router.post(prefix + "/{doc_id}/lines/{line_id}/qty")
     def change_qty(
@@ -245,7 +263,7 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
             documents.set_qty(repos, line, inventory.parse_qty(qty))
         except HANDLED as e:
             return detail_page(request, repos, user, flow, doc, status_code=status_of(e), error=str(e))
-        return back(doc)
+        return back(request, repos, user, doc)
 
     @router.post(prefix + "/{doc_id}/lines/{line_id}/delete")
     def delete_line(
@@ -262,7 +280,7 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
             documents.delete_line(repos, line)
         except HANDLED as e:
             return detail_page(request, repos, user, flow, doc, status_code=status_of(e), error=str(e))
-        return back(doc)
+        return back(request, repos, user, doc)
 
     @router.post(prefix + "/{doc_id}/submit")
     def submit(
@@ -277,4 +295,4 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
             submit_doc(repos, doc, user)
         except HANDLED as e:
             return detail_page(request, repos, user, flow, doc, status_code=status_of(e), error=str(e))
-        return back(doc)
+        return back(request, repos, user, doc)

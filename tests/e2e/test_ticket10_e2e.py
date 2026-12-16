@@ -14,6 +14,7 @@ import pytest
 from playwright.sync_api import Page, expect
 
 from test_ticket06_e2e import (
+    page_update,
     CO,
     USERNAME,
     _start_server,
@@ -271,7 +272,7 @@ def test_the_form_in_a_browser_refuses_blank_too_long_and_non_image_reports_in_c
     )  # held back by the browser
     assert textarea.evaluate("el => el.validity.valueMissing") is True
     page.fill("textarea[name=text]", "   ")
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="送出回報").click()
     expect(page.locator(".error")).to_contain_text("請填寫")
     expect(page.locator("input[name=screen]")).to_have_value("/items")
@@ -284,7 +285,7 @@ def test_the_form_in_a_browser_refuses_blank_too_long_and_non_image_reports_in_c
         "input[type=file][name=photos]",
         as_file("假的.png", "image/png", b"<html><script>alert(1)</script></html>"),
     )
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="送出回報").click()
     expect(page.locator(".error")).to_contain_text("照片")
     assert (
@@ -294,7 +295,7 @@ def test_the_form_in_a_browser_refuses_blank_too_long_and_non_image_reports_in_c
     )
     page.fill("textarea[name=text]", "字" * 1000)
     page.set_input_files("input[type=file][name=photos]", [])
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="送出回報").click()
     expect(page.locator(".success")).to_contain_text("已收到")
     assert db_rows(tmp, "select length(text) from feedback") == [(1000,)]
@@ -320,7 +321,7 @@ def test_browsing_is_logged_in_taiwan_time_without_static_files_photos_or_secret
     page.set_input_files(
         "input[type=file][name=photos]", as_file("SECRET-NAME.png", "image/png", png)
     )
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="送出回報").click()
     key = photo_files(tmp)[0]
     page.request.get(base + "/photos/" + key)  # opening the photo is not logged
@@ -361,7 +362,7 @@ def test_the_file_name_and_every_sheet_follow_taiwan_time_not_server_or_browser_
     login(page, base)
     page.goto(base + "/feedback?screen=/")
     page.fill("textarea[name=text]", "跨日")
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="送出回報").click()
     # a report made at 23:30 Taiwan time on the 31st is shown as such, whatever the server clock says
     con = sqlite3.connect(tmp / "e2e.db")
@@ -496,7 +497,7 @@ def test_a_report_with_an_xml_noncharacter_does_not_make_the_download_unreadable
     login(page, base)
     page.goto(base + "/feedback?screen=/")
     page.fill("textarea[name=text]", "價格￿表")
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="送出回報").click()
     _, wb, _ = download_export(
         page

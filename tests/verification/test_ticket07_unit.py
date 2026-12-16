@@ -26,6 +26,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import text
 
+from app.services.errors import StaleDraft
 from app.db import Base, make_engine
 from app.models import User
 from app.repositories import Repositories
@@ -2061,21 +2062,17 @@ def test_two_loans_borrowing_from_one_tray_at_once_take_each_piece_exactly_once(
 # ==================================================================================== observations
 
 
-def test_a_draft_of_the_source_tray_opened_before_a_borrow_still_ships_the_borrowed_piece_observation(
+def test_a_draft_of_the_source_tray_opened_before_a_borrow_is_refused(
     repos, user, s1, s2
 ):
-    """Observation: the prefill is a snapshot (see #6), so borrowing from S2 does not touch an S2 draft opened earlier.
-
-    Both loans ship the piece; the company warehouse then shows S2 at -1 for it, which the reconciliation reveals.
-    """
     s2_draft = start(repos, user, "S2", to="台北長庚")
     borrower = start(repos, user)
     loans.add_loan_scan(repos, borrower, sc(repos, "L5"), source_tray="S2")
     loans.submit_loan(repos, borrower, user)
-    loans.submit_loan(repos, s2_draft, user)  # still lists both L5 pieces
-    assert tray(repos, "台北長庚", "S2")[("A1", "L5")] == 2
-    assert tray(repos, H, "S1")[("A1", "L5")] == 1
-    assert tray(repos, CO, "S2") == {("A1", "L5"): -1}
+    with pytest.raises(StaleDraft):
+        loans.submit_loan(repos, s2_draft, user)  # still lists both L5 pieces
+    assert tray(repos, "台北長庚", "S2") == {}
+    assert tray(repos, CO, "S2")[("A1", "L5")] == 1
 
 
 def test_a_borrowed_label_whose_dates_differ_from_the_trays_record_does_not_net_out_observation(repos, user, s1):

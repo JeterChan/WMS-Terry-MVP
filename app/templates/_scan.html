@@ -1,5 +1,5 @@
 {# Scanner box: the gun types the label and presses Enter, which submits; the page reloads focused again. #}
-<form method="post" action="{{ action }}" autocomplete="off">
+<form id="scan-form" method="post" action="{{ action }}" autocomplete="off">
   <p>
     <label>掃描條碼（或貼上括號格式）
       <input name="raw" maxlength="200" size="50" autofocus required>

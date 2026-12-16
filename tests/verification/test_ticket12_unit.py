@@ -22,6 +22,7 @@ from alembic.runtime.migration import MigrationContext
 from alembic.autogenerate import compare_metadata
 from sqlalchemy import event, select, text
 
+from app.services.errors import StaleDraft
 from app.db import Base, make_engine
 from app.models import Movement, User
 from app.repositories import MovementRepo, Repositories
@@ -1808,15 +1809,14 @@ def test_a_draft_return_made_before_the_loan_was_reversed_is_stale_and_cannot_be
     assert tray_of(repos, H1, "S1") == {}
 
 
-def test_a_draft_loan_made_before_a_baseline_reversal_ships_a_piece_the_tray_no_longer_has(repos, user, bound_item, scan):
-    """Observation: a draft loan is a snapshot of the tray too; the company tray goes negative, nothing is refused."""
+def test_a_draft_loan_made_before_a_baseline_reversal_is_refused(repos, user, bound_item, scan):
     put_in_tray(repos, user, scan, ["J1", "J2"], tray_no="S1")
     loan = loans.start_loan(repos, CO1, H1, "S1", user)
     base = next(m for m in all_rows(repos) if m.lot == "J2")
     inventory.reverse(repos, base.id, user)
-    loans.submit_loan(repos, loan, user)
-    assert tray_of(repos, CO1, "S1") == {("A1", "J2"): -1}
-    assert tray_of(repos, H1, "S1") == {("A1", "J1"): 1, ("A1", "J2"): 1}
+    with pytest.raises(StaleDraft):
+        loans.submit_loan(repos, loan, user)
+    assert tray_of(repos, H1, "S1") == {}
 
 
 # ----------------------------------------------------------------- readers: independent re-audit
