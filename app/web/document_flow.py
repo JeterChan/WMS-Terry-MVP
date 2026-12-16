@@ -21,11 +21,13 @@ from app.services import catalog, documents, inventory
 from app.services.errors import (
     AlreadySubmitted,
     EmptyDocument,
+    ExpiringSoon,
     GtinConflict,
     InvalidInput,
     NotFound,
     ReasonRequired,
     TrayAtHospital,
+    WrongSourceWarehouse,
 )
 from app.web.templating import templates
 
@@ -43,6 +45,8 @@ STATUS = {
     AlreadySubmitted: 409,
     GtinConflict: 409,
     TrayAtHospital: 409,
+    WrongSourceWarehouse: 409,
+    ExpiringSoon: 409,
 }
 HANDLED = tuple(STATUS)
 
@@ -59,6 +63,10 @@ class Flow:
     # How the kind takes a scan in and submits; plain lines and submit_simple when left out.
     add_scan: Callable | None = None  # (repos, doc, scan_result, *, reason=None) -> line
     submit: Callable | None = None  # (repos, doc, user) -> None
+    # Kinds with loan rules take the `source_tray` option on a scan.
+    scan_options: bool = False
+    # Extra template variables for the document page: (repos, doc) -> dict.
+    page_extras: Callable | None = None
 
 
 def detail_page(
@@ -73,8 +81,12 @@ def detail_page(
     pending: str = "",
     q: str = "",
     reason: str = "",
+    source_tray: str = "",
 ):
-    """The document page; with `pending` it also shows the bind / unregistered panel for that scan."""
+    """The document page; with `pending` it also shows the bind / unregistered panel for that scan.
+
+    `source_tray` is kept in the scan form.
+    """
     pending_scan = None
     if pending:
         try:
@@ -86,6 +98,7 @@ def detail_page(
         request,
         "documents/detail.html",
         {
+            **(flow.page_extras(repos, doc) if flow.page_extras else {}),
             "user": user,
             "doc": doc,
             "flow": flow,
@@ -95,6 +108,7 @@ def detail_page(
             "pending_scan": pending_scan,
             "q": q,
             "reason": reason,
+            "source_tray": source_tray,
             "items": catalog.search_items(repos, q, limit=BIND_RESULT_LIMIT) if pending_scan else [],
         },
         status_code=status_code,
@@ -110,36 +124,62 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
     def back(doc: Document) -> RedirectResponse:
         return RedirectResponse(f"{prefix}/{doc.id}", status_code=303)
 
+    def options(source_tray: str) -> dict:
+        """The loan-rule fields of a scan form, as keyword arguments for the kind's add_scan."""
+        if source_tray == "":
+            return {}
+        if not flow.scan_options:
+            raise InvalidInput("此單據不支援來源出貨盤")
+        return {"source_tray": source_tray}
+
+    def refuse(request, repos, user, doc, e, source_tray, *, reason="", pending=""):
+        """The page after a refused scan."""
+        return detail_page(
+            request,
+            repos,
+            user,
+            flow,
+            doc,
+            status_code=status_of(e),
+            error=str(e),
+            pending=pending,
+            reason=reason,
+            source_tray=source_tray,
+        )
+
     @router.get(prefix + "/{doc_id}")
     def detail(
         request: Request,
         doc_id: DocId,
         pending: str = "",
         q: str = "",
+        source_tray: str = "",
         user: User = Depends(current_user),
         session: Session = Depends(get_session),
     ):
         repos = Repositories(session)
         doc = documents.get_document(repos, doc_id, kind)
-        return detail_page(request, repos, user, flow, doc, pending=pending, q=q.strip())
+        return detail_page(request, repos, user, flow, doc, pending=pending, q=q.strip(), source_tray=source_tray)
 
     @router.post(prefix + "/{doc_id}/scan")
     def scan_line(
         request: Request,
         doc_id: DocId,
         raw: str = Form(""),
+        source_tray: str = Form(""),
         user: User = Depends(current_user),
         session: Session = Depends(get_session),
     ):
         repos = Repositories(session)
         doc = documents.get_document(repos, doc_id, kind)
         try:
+            opts = options(source_tray)
             result = catalog.resolve_scan(repos, raw)
             if result.item is None:  # first time this GTIN is seen: bind it or register it as unlisted
-                return detail_page(request, repos, user, flow, doc, pending=raw)
-            add_scan(repos, doc, result)
+                return detail_page(request, repos, user, flow, doc, pending=raw, source_tray=source_tray)
+            add_scan(repos, doc, result, **opts)
         except HANDLED as e:
-            return detail_page(request, repos, user, flow, doc, status_code=status_of(e), error=str(e))
+            return refuse(request, repos, user, doc, e, source_tray)
         return back(doc)
 
     @router.post(prefix + "/{doc_id}/bind")
@@ -148,17 +188,19 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
         doc_id: DocId,
         raw: str = Form(""),
         item_code: str = Form(""),
+        source_tray: str = Form(""),
         user: User = Depends(current_user),
         session: Session = Depends(get_session),
     ):
         repos = Repositories(session)
         doc = documents.get_document(repos, doc_id, kind)
         try:
-            documents.bind_and_add_line(repos, doc, raw, item_code, user, add=add_scan)
-        except HANDLED as e:
-            return detail_page(
-                request, repos, user, flow, doc, status_code=status_of(e), error=str(e), pending=raw
+            opts = options(source_tray)
+            documents.bind_and_add_line(
+                repos, doc, raw, item_code, user, add=lambda r, d, scan: add_scan(r, d, scan, **opts)
             )
+        except HANDLED as e:
+            return refuse(request, repos, user, doc, e, source_tray, pending=raw)
         return back(doc)
 
     @router.post(prefix + "/{doc_id}/unregistered")
@@ -167,17 +209,17 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
         doc_id: DocId,
         raw: str = Form(""),
         reason: str = Form(""),
+        source_tray: str = Form(""),
         user: User = Depends(current_user),
         session: Session = Depends(get_session),
     ):
         repos = Repositories(session)
         doc = documents.get_document(repos, doc_id, kind)
         try:
-            add_scan(repos, doc, catalog.resolve_scan(repos, raw), reason=reason)
+            opts = options(source_tray)
+            add_scan(repos, doc, catalog.resolve_scan(repos, raw), reason=reason, **opts)
         except HANDLED as e:
-            return detail_page(
-                request, repos, user, flow, doc, status_code=status_of(e), error=str(e), pending=raw, reason=reason
-            )
+            return refuse(request, repos, user, doc, e, source_tray, reason=reason, pending=raw)
         return back(doc)
 
     @router.post(prefix + "/{doc_id}/lines/{line_id}/qty")

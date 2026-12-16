@@ -22,6 +22,19 @@ class ReasonRequired(ValueError):
     """The operation needs a non-empty reason (message is shown to the user)."""
 
 
+class ExpiringSoon(ValueError):
+    """A piece expiring within a year cannot be loaned out (message is shown)."""
+
+
+class WrongSourceWarehouse(ValueError):
+    """The lot is held by another company warehouse, not the loan's source (message is shown)."""
+
+    def __init__(self, source: str, elsewhere: str):
+        super().__init__(f"此材料不在 {source}，目前在 {elsewhere}")
+        self.source = source
+        self.elsewhere = elsewhere
+
+
 class AlreadySubmitted(ValueError):
     """A submitted document is locked; it cannot be edited or submitted again."""
 

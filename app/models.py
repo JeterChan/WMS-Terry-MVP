@@ -86,6 +86,9 @@ class DocumentLine(Base):
     source_tray: Mapped[str | None] = mapped_column(String, nullable=True)
     removed: Mapped[bool] = mapped_column(Boolean, default=False)
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Why a piece expiring within a year was loaned anyway (借出規則); `reason` keeps the unlisted-item
+    # reason, or on a prefilled line the 「移出此件」 reason.
+    expiry_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     used_qty: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

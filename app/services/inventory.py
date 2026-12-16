@@ -56,6 +56,11 @@ def content(repos: Repositories, warehouse: str, tray: str | None | AnyTray = AN
     return repos.movements.sums(warehouse=warehouse, tray=tray)
 
 
+def lot_qty(repos: Repositories, warehouse: str, item_code: str, lot: str) -> int:
+    """Net pieces of one item+lot in a whole warehouse; may be zero or negative."""
+    return sum(b.qty for b in content(repos, warehouse) if b.item_code == item_code and b.lot == lot)
+
+
 def warehouses(repos: Repositories, kind: str) -> list[Warehouse]:
     return repos.warehouses.list(kind)
 
