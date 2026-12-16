@@ -260,65 +260,33 @@ def loan_lines(repos, path):
     return documents.get_document(repos, doc_id(path), "loan").lines
 
 
-def test_a_piece_expiring_within_a_year_asks_for_a_reason_before_it_is_added(logged_in_client, repos, tray_s1):
+def test_a_piece_expiring_within_a_year_is_refused_on_scan(logged_in_client, repos, tray_s1):
     path = open_loan(logged_in_client)
     r = post(logged_in_client, f"{path}/scan", raw=lot_label("L3", EXPIRED))
-    assert r.status_code == 400 and "效期剩不到一年，請填原因" in r.text
-    assert f'action="{path}/scan"' in r.text and 'name="expiry_reason"' in r.text
+    assert r.status_code == 409 and "不得借出" in r.text
+    assert 'name="expiry_reason"' not in r.text
     assert [l.lot for l in loan_lines(repos, path)] == ["L1"]
-    r = post(logged_in_client, f"{path}/scan", raw=lot_label("L3", EXPIRED), expiry_reason="  醫師指定 ")
-    assert r.status_code == 303
-    added = loan_lines(repos, path)[1]
-    assert (added.lot, added.expiry_reason) == ("L3", "醫師指定")
-    assert "醫師指定" in logged_in_client.get(path).text
+
+
+def test_a_near_expiry_piece_in_the_tray_blocks_the_submit(logged_in_client, repos, bound_item):
+    base = post(logged_in_client, "/baseline", to_wh=COMPANY, tray_no="S1").headers["location"]
+    for lot, exp in (("L1", EXPIRED), ("L2", FAR)):
+        assert post(logged_in_client, f"{base}/scan", raw=lot_label(lot, exp)).status_code == 303
+    assert post(logged_in_client, f"{base}/submit").status_code == 303
+    path = open_loan(logged_in_client)
+    r = post(logged_in_client, f"{path}/submit")
+    assert r.status_code == 409 and "不得借出" in r.text
+    near = next(l for l in loan_lines(repos, path) if l.lot == "L1")
+    assert post(logged_in_client, f"{path}/lines/{near.id}/remove", reason="效期換貨").status_code == 303
+    assert post(logged_in_client, f"{path}/submit").status_code == 303
+    assert tray(repos, "林口長庚") == {("A1", "L2"): 1}
 
 
 def test_a_piece_with_a_long_shelf_life_is_added_without_asking(logged_in_client, repos, tray_s1):
     path = open_loan(logged_in_client)
     assert post(logged_in_client, f"{path}/scan", raw=lot_label("L3", FAR)).status_code == 303
     assert post(logged_in_client, f"{path}/scan", raw=lot_label("L4")).status_code == 303
-    assert [l.expiry_reason for l in loan_lines(repos, path)] == [None, None, None]
-
-
-def test_the_expiry_prompt_keeps_the_borrowing_tray_and_escapes_everything_it_echoes(logged_in_client, repos, tray_s1):
-    path = open_loan(logged_in_client)
-    r = post(logged_in_client, f"{path}/scan", raw=lot_label("L3", EXPIRED), source_tray='S"><b>2')
-    assert r.status_code == 400 and "<b>2" not in r.text and "&lt;b&gt;2" in r.text
-    r = post(logged_in_client, f"{path}/scan", raw=lot_label("L3", EXPIRED), source_tray="S2")
-    assert 'name="source_tray" value="S2"' in r.text
-
-
-@pytest.mark.parametrize("bad", ["a\x00b", "x" * 501])
-def test_a_bad_expiry_reason_is_refused(logged_in_client, repos, tray_s1, bad):
-    path = open_loan(logged_in_client)
-    r = post(logged_in_client, f"{path}/scan", raw=lot_label("L3", EXPIRED), expiry_reason=bad)
-    assert r.status_code == 400
-    assert [l.lot for l in loan_lines(repos, path)] == ["L1"]
-
-
-def test_an_unlisted_near_expiry_piece_goes_through_both_reasons(logged_in_client, repos, tray_s1):
-    unlisted = "00000000000017"
-    path = open_loan(logged_in_client)
-    r = post(logged_in_client, f"{path}/unregistered", raw=lot_label("U1", EXPIRED, unlisted), reason="新品")
-    assert r.status_code == 400 and "效期剩不到一年，請填原因" in r.text
-    assert f'action="{path}/unregistered"' in r.text and 'name="reason" value="新品"' in r.text
-    r = post(
-        logged_in_client, f"{path}/unregistered", raw=lot_label("U1", EXPIRED, unlisted), reason="新品", expiry_reason="急件"
-    )
-    assert r.status_code == 303
-    added = loan_lines(repos, path)[1]
-    assert (added.reason, added.expiry_reason) == ("新品", "急件")
-
-
-def test_binding_a_near_expiry_piece_then_asks_for_the_reason(logged_in_client, repos, tray_s1):
-    import_items(repos, [EcRow("B2", "骨板", "", {})])
-    other = "09876543210982"
-    path = open_loan(logged_in_client)
-    raw = lot_label("M1", EXPIRED, other)
-    r = post(logged_in_client, f"{path}/bind", raw=raw, item_code="B2")
-    assert r.status_code == 400 and "效期剩不到一年，請填原因" in r.text and f'action="{path}/scan"' in r.text
-    assert post(logged_in_client, f"{path}/scan", raw=raw, expiry_reason="急件").status_code == 303
-    assert loan_lines(repos, path)[1].expiry_reason == "急件"
+    assert len(loan_lines(repos, path)) == 3
 
 
 def test_a_piece_held_only_by_the_other_company_warehouse_is_refused_with_its_location(logged_in_client, repos, tray_s1):
@@ -403,7 +371,6 @@ def test_inbound_and_baseline_pages_have_no_loan_only_fields_and_refuse_them(log
         page = logged_in_client.get(path).text
         assert 'name="source_tray"' not in page and "移出此件" not in page
         assert post(logged_in_client, f"{path}/scan", raw=label("L1"), source_tray="S2").status_code == 400
-        assert post(logged_in_client, f"{path}/scan", raw=lot_label("L1", EXPIRED), expiry_reason="x").status_code == 400
         assert post(logged_in_client, f"{path}/scan", raw=label("L1")).status_code == 303
 
 
@@ -462,7 +429,7 @@ def loan_user(repos):
     return repos.users.get_by_username("alice")
 
 
-def test_the_source_tray_survives_the_bind_panel_its_search_and_the_expiry_prompt_after_binding(logged_in_client, repos, tray_s1):
+def test_the_source_tray_survives_the_bind_panel_its_search_and_the_expiry_refusal_after_binding(logged_in_client, repos, tray_s1):
     make_tray(logged_in_client, ["L5"], tray_no="S2")
     import_items(repos, [EcRow("B2", "骨板", "", {})])
     other = "09876543210982"
@@ -474,7 +441,6 @@ def test_the_source_tray_survives_the_bind_panel_its_search_and_the_expiry_promp
     assert 'name="item_code" value="B2"' in searched.text
     assert searched.text.count('name="source_tray" value="S2"') >= 3  # search, bind button, unregistered, scan form
     r = post(logged_in_client, f"{path}/bind", raw=raw, item_code="B2", source_tray="S2")
-    assert r.status_code == 400 and "效期剩不到一年，請填原因" in r.text
-    assert 'type="hidden" name="source_tray" value="S2"' in r.text
-    assert post(logged_in_client, f"{path}/scan", raw=raw, source_tray="S2", expiry_reason="急件").status_code == 303
-    assert loan_lines(repos, path)[1].source_tray == "S2"
+    assert r.status_code == 409 and "不得借出" in r.text
+    assert 'name="source_tray" value="S2"' in r.text
+    assert [l.lot for l in loan_lines(repos, path)] == ["L1"]
