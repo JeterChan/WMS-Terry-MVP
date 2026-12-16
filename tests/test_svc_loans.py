@@ -307,7 +307,7 @@ def test_loans_are_found_as_loans_only(repos, user, tray_s1):
 
 from datetime import date
 
-from app.services.errors import ExpiryReasonRequired, WrongSourceWarehouse
+from app.services.errors import ExpiringSoon, WrongSourceWarehouse
 
 TODAY = date(2026, 12, 15)
 
@@ -332,61 +332,24 @@ def test_on_a_leap_day_exactly_one_year_ahead_is_feb_28_and_does_not_warn():
     assert loans.expiry_warning(date(2029, 2, 27), leap)
 
 
-def test_a_piece_expiring_within_a_year_needs_a_reason_and_keeps_it_on_the_line(repos, user, tray_s1, scan):
+def test_a_piece_expiring_within_a_year_cannot_be_scanned_into_a_loan(repos, user, tray_s1, scan):
     loan = start(repos, user)
-    with pytest.raises(ExpiryReasonRequired) as e:
+    before = len(loan.lines)
+    with pytest.raises(ExpiringSoon, match="不得借出"):
         loans.add_loan_scan(repos, loan, scan("L3", exp="270601"), today=TODAY)
-    assert str(e.value) == "效期剩不到一年，請填原因"
-    assert [l.lot for l in loan.lines] == ["L1"]  # nothing was added
-    added = loans.add_loan_scan(repos, loan, scan("L3", exp="270601"), expiry_reason="  醫師指定  ", today=TODAY)
-    assert (added.lot, added.expiry_reason) == ("L3", "醫師指定")
-    loans.submit_loan(repos, loan, user)
-    assert tray(repos, "林口長庚", "S1") == {("A1", "L1"): 2, ("A1", "L3"): 1}
+    assert len(loan.lines) == before
 
 
-def test_exactly_one_year_of_shelf_life_is_added_without_a_reason(repos, user, tray_s1, scan):
+def test_a_prefilled_near_expiry_line_blocks_the_submit_until_it_is_removed(repos, user, bound_item, scan):
+    put_in_tray(repos, user, lambda lot: scan(lot, exp="270601" if lot == "L1" else "300101"), ["L1", "L2"])
     loan = start(repos, user)
-    line = loans.add_loan_scan(repos, loan, scan("L3", exp="271215"), today=TODAY)
-    assert line.expiry_reason is None
-
-
-def test_a_piece_with_only_a_manufacture_date_is_not_checked(repos, user, tray_s1):
-    from app.services.catalog import resolve_scan
-
-    loan = start(repos, user)
-    only_mfg = resolve_scan(repos, "(01)04719886972191(10)M1(11)200101")
-    line = loans.add_loan_scan(repos, loan, only_mfg, today=TODAY)
-    assert (line.mfg_date, line.exp_date, line.expiry_reason) == (date(2020, 1, 1), None, None)
-
-
-def test_a_reason_given_for_a_piece_that_needs_none_is_not_stored(repos, user, tray_s1, scan):
-    loan = start(repos, user)
-    line = loans.add_loan_scan(repos, loan, scan("L3", exp="300101"), expiry_reason="沒必要", today=TODAY)
-    assert line.expiry_reason is None
-
-
-def test_rescanning_a_near_expiry_prefilled_lot_also_needs_a_reason_and_confirms_with_it(repos, user, bound_item, scan):
-    put_in_tray(repos, user, lambda lot: scan(lot, exp="270601"), ["L1", "L1"])
-    loan = start(repos, user)
-    with pytest.raises(ExpiryReasonRequired):
-        loans.add_loan_scan(repos, loan, scan("L1", exp="270601"), today=TODAY)
-    assert loan.lines[0].confirmed_qty == 0
-    line = loans.add_loan_scan(repos, loan, scan("L1", exp="270601"), expiry_reason="急件", today=TODAY)
-    assert (line.source, line.confirmed_qty, line.expiry_reason) == ("prefill", 1, "急件")
-
-
-@pytest.mark.parametrize("bad", ["a\x00b", "a\tb", "a\x7fb", "x" * 501])
-def test_an_expiry_reason_is_checked_like_every_reason(repos, user, tray_s1, scan, bad):
-    loan = start(repos, user)
-    with pytest.raises(InvalidInput):
-        loans.add_loan_scan(repos, loan, scan("L3", exp="270601"), expiry_reason=bad, today=TODAY)
-    assert [l.lot for l in loan.lines] == ["L1"]
-
-
-def test_a_blank_expiry_reason_does_not_count(repos, user, tray_s1, scan):
-    loan = start(repos, user)
-    with pytest.raises(ExpiryReasonRequired):
-        loans.add_loan_scan(repos, loan, scan("L3", exp="270601"), expiry_reason="   ", today=TODAY)
+    with pytest.raises(ExpiringSoon, match="不得借出.*L1"):
+        loans.submit_loan(repos, loan, user, today=TODAY)
+    assert loan.status == "draft"
+    assert tray(repos, "林口長庚", "S1") == {}
+    loans.remove_line(repos, next(l for l in loan.lines if l.lot == "L1"), "效期換貨")
+    loans.submit_loan(repos, loan, user, today=TODAY)
+    assert tray(repos, "林口長庚", "S1") == {("A1", "L2"): 1}
 
 
 OTHER = "天誠寄存倉"
@@ -594,7 +557,7 @@ def test_the_borrowing_rules_still_apply_to_a_borrowed_piece(repos, user, two_tr
     loan = start(repos, user)
     with pytest.raises(WrongSourceWarehouse):
         loans.add_loan_scan(repos, loan, scan("L9"), source_tray="S2")
-    with pytest.raises(ExpiryReasonRequired):
+    with pytest.raises(ExpiringSoon):
         loans.add_loan_scan(repos, loan, scan("L5", exp="270601"), source_tray="S2", today=TODAY)
     assert [l.source for l in loan.lines] == ["prefill"]
 

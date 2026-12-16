@@ -136,14 +136,10 @@ def test_borrowing_scans_racing_a_submit_are_all_shipped_or_all_refused(filedb, 
     assert sum(l[2] for l in lines_of(filedb, loan_id) if l[4] == "S2") == accepted
 
 
-def test_expiry_prompts_and_reasons_arriving_together_never_crash(filedb):
+def test_near_expiry_scans_arriving_together_are_all_refused(filedb):
     loan_id = new_draft(filedb)
     raw = f"(01){GTIN}(10)E1(17)200101"
-    codes = posts(
-        filedb,
-        [(f"/loans/{loan_id}/scan", {"raw": raw})] * 3 + [(f"/loans/{loan_id}/scan", {"raw": raw, "expiry_reason": "急件"})] * 3,
-    )
+    codes = posts(filedb, [(f"/loans/{loan_id}/scan", {"raw": raw})] * 6)
     clean(codes)
-    assert codes[:3] == [400] * 3 and codes[3:] == [303] * 3, codes
-    added = [l for l in lines_of(filedb, loan_id) if l[0] == "scan"]
-    assert sum(l[2] for l in added) == 3
+    assert codes == [409] * 6, codes
+    assert [l for l in lines_of(filedb, loan_id) if l[0] == "scan"] == []
