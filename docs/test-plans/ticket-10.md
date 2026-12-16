@@ -42,7 +42,7 @@ Out of scope for #10 (belong to later tickets): reconciliation and lot tracing p
 | Finding | How verified | Result |
 |---------|--------------|--------|
 | **Formula injection** in exported cells | (1) every one of the 36 text cells of the eight sheets (every text column plus every `_username` column, listed by a guard test so a new column cannot be forgotten) is filled with 19 payloads: `=`, `+`, `-`, `@`, leading tab, leading CR, `=HYPERLINK`, `=cmd\|`, `+cmd\|`, `-2+3+cmd\|`, `=DDE(...)`, `@SUM(...)*cmd\|`, multi-line, `\x00=`, `\x01\x02\x1f=`, single `=`/`+`/`-`/`@`; each must come out as `'` + original, and no cell may be a formula; (2) the raw sheet XML must contain no `<f>`; (3) the same payloads typed through the real pages (tray number, lots, unlisted-item reason, feedback text, items import with `=A1`/`+名稱`/`@規格`); (4) usernames that look like formulas in all four user columns; (5) blanks before `=` (space, NBSP, ideographic space, ZWSP, LF) are string cells and not formulas; (6) a 60,000-character formula stays inside the cell limit; (7) negative numbers stay numbers; (8) in the browser a `=cmd\|...` report with markup is exported as text | **Closed.** Observation 1 (blank-led payloads are not prefixed) |
-| **Illegal-character DoS** on the export | every XML-illegal C0 character (U+0000-0008, 000B, 000C, 000E-001F) alone and inside values; DEL and C1; lone surrogates cannot be stored (SQLite and psycopg refuse them: tested); 100,000-character values; illegal characters inside a very long value; `_x0041_` escape look-alikes round-trip unchanged; every part of a busy export parsed with expat | **Closed for the characters openpyxl knows. Not closed for U+FFFE and U+FFFF, see defect 1** |
+| **Illegal-character DoS** on the export | every XML-illegal C0 character (U+0000-0008, 000B, 000C, 000E-001F) alone and inside values; DEL and C1; lone surrogates cannot be stored (SQLite and psycopg refuse them: tested); 100,000-character values; illegal characters inside a very long value; `_x0041_` escape look-alikes round-trip unchanged; every part of a busy export parsed with expat | **Closed after 1633f31** (first round: closed for C0 only, U+FFFE/U+FFFF were defect 1; section 12 sweeps every Unicode scalar value) |
 
 ## 3. Spec #1 user stories
 
@@ -105,7 +105,9 @@ Out of scope for #10 (belong to later tickets): reconciliation and lot tracing p
 
 ## 7. Defects
 
-Open, found in this verification (implementation 734b29e). Failing tests stay in the suite.
+**All three were fixed in 1633f31 and re-verified (section 12); open defects: none.** The text below is the first-round record.
+
+Found in the first verification (implementation 734b29e); the failing tests were left in the suite and pass since 1633f31.
 
 1. **Medium - U+FFFE and U+FFFF make the whole workbook unreadable.** `_cell` strips only the characters in openpyxl's `ILLEGAL_CHARACTERS_RE` (C0 controls). U+FFFE and U+FFFF are valid UTF-8 but not allowed in XML 1.0; they are written raw into the sheet part, which is then not well-formed (`openpyxl.load_workbook` raises `ParseError`, expat "invalid token"; Excel will refuse or offer to repair). Reachable by any logged-in user without a script: `POST /feedback` with such a character in the text (passes `has_control_chars`), or simply `GET /%EF%BF%BF` (a 404 whose path is logged; `log_request` only escapes C0/C1). The tables are append-only, so every later export is broken until someone edits the database. Same class as the "illegal-character DoS" the security review flagged, so that finding is closed for C0 only. Tests: `test_the_xml_noncharacters_do_not_make_the_workbook_unreadable[U+FFFE|U+FFFF]`, `test_a_feedback_with_an_xml_noncharacter_cannot_poison_the_researchers_export`, `test_a_visited_path_with_an_xml_noncharacter_cannot_poison_the_researchers_export`, E2E `test_a_report_with_an_xml_noncharacter_does_not_make_the_download_unreadable`. Likely fix: strip `￾￿` in `evidence._cell` (and ideally refuse them in `textutil`/`log_request`).
 2. **Low - the double-click guard is not atomic.** `submit_feedback` reads "same report in the last 10 s" and inserts in separate steps; two requests that both read before either commits both insert (and the photo is stored twice). A real double click reaches the server as two requests handled in parallel threads (the route runs `submit_feedback` through `run_in_threadpool`). Test: `test_two_clicks_in_the_same_instant_still_keep_one_report` (barrier right after `recent_feedback`; got 2 rows). The sequential case, the 10-second edge and everything else about the guard pass. Likely fix: re-check after insert, or serialise per user/screen/text.
@@ -117,14 +119,14 @@ Open, found in this verification (implementation 734b29e). Failing tests stay in
 2. **A prefixed `'` also lands on harmless text** such as a lot `-1` or `+886...`; the researcher sees a leading apostrophe. Numbers are unaffected.
 3. **The log time is the moment the answer was finished**, not the moment the request arrived (the entry is written after the page releases its connection, by design, to keep one connection per request). For a 10 MB upload that is seconds later; ordering by id equals order of completion. L1 compares seconds-level orderings of scans, so this is fine.
 4. **The logged path is the decoded path** (`scope["path"]`): a tray number with an encoded slash (`A%2Fb`) is logged as `/.../A/b`. Query strings are dropped by design, so item searches and `?pending=` states are indistinguishable. A feedback `screen` does keep the query (a search word typed into `/items?q=` reaches the export through the report).
-5. **`app/web/activity.py` opens its own sessions and calls `session.rollback()`** (it builds `Repositories` itself). It runs no SQL and reuses the `get_session` provider, so the layering test passes, but it is the one place in `app/web/` that handles a session outside a route.
+5. **`app/web/activity.py` handled sessions itself** (first round). After 1633f31 the helper lives in `app/auth.py::with_repos` and `web/activity.py` only delegates; the layering AST tests still pass.
 6. **The export is built in memory** and returned in one response (the writer streams rows, so memory stays small: peak for 40,000 rows is far below 400 MB by tracemalloc). The 20,000 + 30,000 + 5,000 + 2,000-row case, including inserting the rows and reading the file back, runs in about 7 s here.
 7. **Supplementary-plane characters count twice in Excel's 32,767 limit** (UTF-16 code units); `_cell` cuts by code points. Only fields without a tight limit (item names from the EC report) could reach it.
 8. **Zero-width space alone counts as text** (`"​".strip()` is not empty); a report of only invisible characters is accepted.
 9. **Photos are listed by key only.** The xlsx holds no image bytes; the researcher needs to be logged in to open `/photos/<key>` (and the Supabase signing in prod). A zip of photos next to the workbook may be wanted.
 10. **Any logged-in user can download the export** (single-role PoC). It holds every movement and every clerk's name; no password data.
 11. **Unrelated, found on the way (ticket #5 area):** a tray number that literally contains `%2F` (for example `A%2Fb`) is resolved a second time by the tray page (`/warehouses/<w>/trays/A%252Fb` shows 出貨盤 `A/b` and no content). Not part of #10 and not tested here.
-12. Forged cookies can only be made with the secret; a signed cookie holding a user id beyond 64 bits gives a 500 in `session_user` on pages. Out of reach without the key; not asserted.
+12. Forged cookies can only be made with the secret; a signed cookie holding a user id beyond 64 bits gave a 500 in `session_user` (first round). Fixed in 1633f31: only an `int` in 1..2^63-1 is looked up, anything else is a visitor (tested with 16 odd ids).
 13. The dead nav links 換貨 (`/exchange`), 對帳 (`/reconcile`) and 批號查詢 (`/lots`) answer 404 until their tickets land; each click is a logged 404.
 
 ## 9. Questions for the warehouse staff and the researcher
@@ -142,9 +144,39 @@ Open, found in this verification (implementation 734b29e). Failing tests stay in
 - Run: `uv run pytest -v` (everything, about 8 minutes), `uv run pytest tests/verification/test_ticket10_unit.py`, `uv run pytest -m e2e tests/e2e/test_ticket10_e2e.py`.
 - Browser E2E needs `uv run playwright install chromium`; each E2E test starts its own uvicorn on a free port with a fresh migrated SQLite file and its own photo directory.
 
-## 11. Results
+## 11. Results of the first round (implementation 734b29e)
 
 - Verification cases: 349 unit (343 pass, 6 fail) and 10 browser (8 pass, 2 fail); with the implementer's own tests, #10 is 416 cases (25 + 31 service/HTTP, 349 V, 11 E2E).
 - Whole suite, run twice with `uv run pytest -v`: run 1 `9 failed, 3126 passed, 1 skipped, 2 xfailed` (9 minutes), run 2 `8 failed, 3127 passed, 1 skipped, 2 xfailed`. The 8 failures are the same in both runs and are exactly the tests of defects 1-3: `test_the_xml_noncharacters_do_not_make_the_workbook_unreadable[U+FFFE]`, `[U+FFFF]`, `test_a_feedback_with_an_xml_noncharacter_cannot_poison_the_researchers_export`, `test_a_visited_path_with_an_xml_noncharacter_cannot_poison_the_researchers_export`, `test_two_clicks_in_the_same_instant_still_keep_one_report`, `test_the_button_is_on_the_not_found_screen_a_logged_in_clerk_lands_on`, and the E2E `test_a_report_with_an_xml_noncharacter_does_not_make_the_download_unreadable` and `test_a_dead_link_page_still_offers_the_report_button`.
 - Run 1 had one more failure, an earlier ticket's browser test (`tests/e2e/test_ticket07_e2e.py::test_remove_this_piece_with_each_reason_then_rescan_one`): a 30 s timeout waiting for the navigation after clicking 期初. It did not recur: 3 isolated reruns passed, run 2 passed, and a stress script (4 clients x 40 rounds of five pages plus a report against a live uvicorn and a SQLite file, 960 requests) had a slowest request of 52 ms. Treated as an environment hiccup (cold start under load), not a #10 regression; if it shows again, look at the activity middleware's extra read/write on a file database first.
 - The first full-suite baseline before adding any verification test (implementation only): `2776 passed, 1 skipped, 2 xfailed`.
+
+## 12. Re-verification after 1633f31
+
+Changes under test: `_cell` strips every XML 1.0-illegal character (C0 except tab/LF/CR, lone surrogates, U+FFFE/U+FFFF); report text and screen refuse them; `log_request` percent-encodes them; `submit_feedback` re-checks the 10-second window under a user-row lock (`UserRepo.lock`), the loser rolls back and removes its own photo; 404 pages (the service `NotFound` and plain Starlette 404s) look the user up with `auth.optional_user` and render the Chinese 404 screen; `session_user` treats ids outside `int` 1..2^63-1 as visitors.
+
+- The 8 failing tests of the first round pass without any change to them.
+- 116 further unit cases (now 465 in `test_ticket10_unit.py`), grouped:
+
+| Probe | Cases | Result |
+|-------|-------|--------|
+| Other non-characters: U+FDD0-U+FDEF (32) and the last two code points of planes 1-16 (32) as a cell value: file is well-formed XML (expat) and reads back with openpyxl; four of them also typed into a report | 68 | pass. They are legal in XML 1.0 (only U+FFFE/U+FFFF are not) and are kept as typed; the same characters in a report are accepted and the export stays valid |
+| Every Unicode scalar value (1,112,063, in 2,000-character pieces) through the export: well-formed, and every legal character reads back unchanged, every illegal one dropped | 1 | pass |
+| U+FFFE/U+FFFF, NUL, C0 controls in a report's text or screen | 7 | refused 400, nothing stored |
+| Log path with U+FFFE/U+FFFF and lone surrogates | 2 | `%EF%BF%BE`, `%EF%BF%BF`, `%ED%A0%80`; method stripped; export well-formed; a real `GET /%EF%BF%BE-%EF%BF%BF` is logged encoded |
+| Dedupe under parallel clicks (file database, a barrier makes all callers finish the first look before any takes the lock): 2, 3, 6 clicks with a photo | 3 | one report, the photo directory holds exactly the winner's file, every caller gets the same report |
+| Three clicks, same report | 1 | one id for all three |
+| Four users x two clicks of the same sentence | 1 | four reports, one per user |
+| Ten different reports at once | 1 | all ten kept |
+| Six parallel HTTP posts with a photo (six cookies of one account) | 1 | all 303, one report, one file |
+| Lock vs document work: 4 reports, 3 scans and a submit of one loan, an export, a page, a logout, all released at the same instant | 1 | all finish in under 40 s, no 500, no "database is locked", the log kept writing |
+| 404 for a visitor (`/no-such-page`, `/wp-login.php`, `/a/b/c`, `/static/nope.js`, `/%EF%BF%BFx`): Chinese page, no nav, no button, no link to `/export`; the session provider is called 0 times | 1 | pass |
+| 404 for garbage, oversized or unrelated-payload cookies: 0 session lookups; for an unknown account or revoked session: visitor page | 2 | pass |
+| 404 for a logged-in clerk (unknown path, service NotFound, unknown warehouse, missing static file, missing photo key, `/exchange`, `/reconcile`, `/lots`): nav and a button pointing at the dead address; query kept; page text escaped; session lookup failing still shows the page; activity row is the clerk's with status 404 | 6 | pass |
+| Other statuses unchanged: 405 stays JSON with `Allow`, 422 JSON, 403 `Forbidden`, 303 to `/login`; `HTTPException` 410 and 403 (with its header) unchanged; a hand-raised 404 becomes the Chinese page; POST/PUT to a dead path is 404 not 405; a missing photo is still 404 and anonymous gets 303 | 4 | pass |
+| Session ids 0, -1, True, False, 2^63, 2^63-1, 2^64, 2^70, 10^40, "1", "abc", 1.0, 1.5, `[1]`, `{}`, null: visitor on 5 pages and the POST, never a 500, nothing logged or stored; the real account is still recognised | 17 | pass |
+
+- Mutation check: with `UserRepo.lock` replaced by a no-op, 7 of the parallel-click tests fail (including the first round's `test_two_clicks_in_the_same_instant_still_keep_one_report`), so they do exercise the lock.
+- Is U+FDD0-style data a problem for Excel? Not by the XML rules (legal characters; the file parses with expat and openpyxl). Excel itself was not run (the app cannot be opened from this sandbox). A file holding all the cases, `noncharacters-export.xlsx` (items named `U+FDD0`, `U+FDEF`, `U+1FFFE`, `U+10FFFF`, `U+FFFE`, `U+FFFF`, `U+0041`), is in the session scratchpad for anyone to open in Excel.
+- Lock and deadlock reasoning that the SQLite tests cannot prove: on PostgreSQL `UserRepo.lock` is `UPDATE users SET id = id` on one row, a non-key update, so it takes FOR NO KEY UPDATE and does not block the `FOR KEY SHARE` that feedback and activity-log inserts take on the same user row. Feedback holds nothing but that row between its lock and its commit (the photo is saved before), and no other code takes a user row lock besides logout/login's `session_version` update, so there is no lock cycle with the document row locks. PostgreSQL was not available here to confirm it.
+- Whole suite after 1633f31, `uv run pytest -v` run twice: `3257 passed, 1 skipped, 2 xfailed` both times (9 min 34 s and 9 min 33 s), no failures and no flaky earlier-ticket browser test this time. #10 now has 28 + 33 service/HTTP cases of the implementer, 465 V and 11 E2E.

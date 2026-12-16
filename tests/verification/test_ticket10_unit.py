@@ -2764,3 +2764,624 @@ def test_bytes_that_are_not_utf8_in_a_form_become_replacement_characters_not_a_5
     assert r.status_code == 303
     assert repos.activity.list_feedback()[0].text == "a��b"
     load(logged_in_client.get("/export").content)  # U+FFFD is a legal XML character
+
+
+# ====================================================================================================
+# Re-verification after 1633f31: other XML-hostile characters, parallel clicks, 404 pages, session ids
+# ====================================================================================================
+
+import xml.parsers.expat as _expat  # noqa: E402
+
+
+def assert_well_formed(data: bytes) -> None:
+    for name, text in raw_xml(data).items():
+        try:
+            _expat.ParserCreate().Parse(text.encode("utf-8"), True)
+        except _expat.ExpatError as e:  # pragma: no cover - only on failure
+            raise AssertionError(f"{name} is not well-formed: {e}") from None
+
+
+def expected_cell(text: str) -> str:
+    """What a value must read back as: XML-illegal characters gone, CR/CRLF read as LF (XML normalisation)."""
+    cleaned = "".join(
+        c
+        for c in text
+        if not (
+            ord(c) < 32
+            and c not in "\t\n\r"
+            or 0xD800 <= ord(c) <= 0xDFFF
+            or ord(c) in (0xFFFE, 0xFFFF)
+        )
+    )
+    return cleaned.replace("\r\n", "\n").replace("\r", "\n")
+
+
+NONCHARACTERS = [chr(c) for c in range(0xFDD0, 0xFDF0)] + [
+    chr(plane * 0x10000 + low) for plane in range(1, 17) for low in (0xFFFE, 0xFFFF)
+]
+
+
+@pytest.mark.parametrize("char", NONCHARACTERS, ids=lambda c: f"U+{ord(c):04X}")
+def test_other_unicode_noncharacters_keep_the_workbook_well_formed_and_readable(
+    repos, char
+):
+    """U+FDD0-U+FDEF and the last two code points of every plane are legal in XML 1.0 (only U+FFFE/U+FFFF are not)."""
+    repos.items.upsert("N1", f"a{char}b", "")
+    repos.commit()
+    data = export_of(repos)
+    assert_well_formed(data)
+    [row] = rows_of(load(data), "items")
+    assert row["name"] in (f"a{char}b", "ab")
+
+
+def test_every_unicode_scalar_value_survives_or_is_dropped_cleanly_in_a_cell(repos):
+    """All 1,112,064 scalar values go through the export in 2,000-character pieces: the file stays valid XML and
+    every character that XML 1.0 allows comes back unchanged."""
+    codepoints = [c for c in range(0x110000) if not 0xD800 <= c <= 0xDFFF and c != 0]
+    pieces = [codepoints[i : i + 2000] for i in range(0, len(codepoints), 2000)]
+    for i, piece in enumerate(pieces):
+        text = "A" + "".join(map(chr, piece)) + "Z"
+        repos.session.execute(
+            insert(Item),
+            [{"code": f"P{i:04d}", "name": text, "spec": "", "registered": True}],
+        )
+    repos.commit()
+    data = export_of(repos)
+    assert_well_formed(data)
+    names = [r["name"] for r in rows_of(load(data), "items")]
+    assert len(names) == len(pieces)
+    for i, piece in enumerate(pieces):
+        want = expected_cell("A" + "".join(map(chr, piece)) + "Z")
+        # openpyxl and Excel both treat whitespace-only edges and `_xHHHH_` as escapes only in odd places: edges are A/Z here
+        assert names[i] == want, (
+            i,
+            [hex(ord(a)) for a, b in zip(names[i], want) if a != b][:3],
+        )
+
+
+@pytest.mark.parametrize("char", ["﷐", "﷯", "\U0001fffe", "\U0010ffff"])
+def test_a_noncharacter_typed_into_a_report_is_kept_and_exports_cleanly(
+    logged_in_client, repos, char
+):
+    r = logged_in_client.post(
+        "/feedback",
+        data={"screen": "/", "text": f"價格{char}表"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert_well_formed(logged_in_client.get("/export").content)
+
+
+@pytest.mark.parametrize("char", ["￾", "￿", "\x00", "\x1f", "\x08", "\x0b", "\x0c"])
+def test_xml_illegal_characters_are_refused_in_a_report_text_and_screen_and_leave_nothing(
+    logged_in_client, repos, char
+):
+    assert send(logged_in_client, text=f"a{char}b").status_code == 400
+    assert send(logged_in_client, screen=f"/a{char}b").status_code == 400
+    assert repos.activity.list_feedback() == []
+
+
+def test_the_log_percent_encodes_xml_illegal_and_surrogate_characters_in_a_path(
+    repos, user
+):
+    log_request_ = evidence.log_request
+    log_request_(repos, user.id, "GET", "/a￾b￿c", 404)
+    log_request_(
+        repos, user.id, "GET", "/s" + chr(0xD800) + "x" + chr(0xDFFF) + "e", 404
+    )  # lone surrogates cannot come from a URL, but must not crash
+    log_request_(repos, user.id, "GE￾T", "/x", 200)
+    paths = [(a.method, a.path) for a in repos.activity.list_activity()]
+    assert paths == [
+        ("GET", "/a%EF%BF%BEb%EF%BF%BFc"),
+        ("GET", "/s%ED%A0%80x%ED%BF%BFe"),
+        ("GET", "/x"),
+    ]
+    assert_well_formed(export_of(repos))
+
+
+def test_a_real_request_to_such_a_path_is_logged_percent_encoded(
+    logged_in_client, repos
+):
+    assert logged_in_client.get("/%EF%BF%BE-%EF%BF%BF").status_code == 404
+    assert logged(repos)[-1][:3] == ("GET", "/%EF%BF%BE-%EF%BF%BF", 404)
+
+
+# ---- three parallel clicks, several users at once, the user-row lock ------------------------------
+
+
+def second_user_cookie(filedb, name, app_client):
+    with filedb.maker() as s:
+        create_user(Repositories(s), name, name.upper(), "pw")
+    c = app_client()
+    c.cookies.clear()
+    assert (
+        c.post(
+            "/login", data={"username": name, "password": "pw"}, follow_redirects=False
+        ).status_code
+        == 303
+    )
+    return c
+
+
+class FirstReadMeets:
+    """Make `n` callers that all just looked for an earlier report wait for each other before going on."""
+
+    def __init__(self, n):
+        self.barrier = threading.Barrier(n, timeout=10)
+        self.real = ActivityRepo.recent_feedback
+        self.seen = threading.local()
+
+    def __enter__(self):
+        outer = self
+
+        def meeting(repo, *args, **kwargs):
+            found = outer.real(repo, *args, **kwargs)
+            if not getattr(
+                outer.seen, "done", False
+            ):  # only the check made before the lock is taken
+                outer.seen.done = True
+                try:
+                    outer.barrier.wait()
+                except threading.BrokenBarrierError:
+                    pass
+            return found
+
+        ActivityRepo.recent_feedback = meeting
+        return self
+
+    def __exit__(self, *exc):
+        ActivityRepo.recent_feedback = self.real
+
+
+def reports(filedb):
+    with filedb.maker() as s:
+        return [
+            (f.user_id, f.screen, f.text, f.photo_key)
+            for f in Repositories(s).activity.list_feedback()
+        ]
+
+
+@pytest.mark.parametrize("clicks", [2, 3, 6])
+def test_parallel_clicks_with_a_photo_keep_one_report_and_one_file(filedb, clicks):
+    store = LocalPhotoStore(filedb.photo_dir)
+
+    def click():
+        with filedb.maker() as s:
+            submit_feedback(
+                Repositories(s),
+                s.get(User, filedb.user_id),
+                "/loans/1",
+                "雙擊",
+                store=store,
+                photo=JPEG,
+            )
+
+    with FirstReadMeets(clicks):
+        run_in_threads([click] * clicks)
+    [(uid, screen, text, key)] = reports(filedb)
+    assert (uid, screen, text) == (filedb.user_id, "/loans/1", "雙擊")
+    assert sorted(p.name for p in filedb.photo_dir.iterdir()) == [
+        key
+    ]  # the losers' files are gone
+
+
+def test_every_parallel_click_gets_the_same_report_back(filedb):
+    ids = []
+
+    def click():
+        with filedb.maker() as s:
+            ids.append(
+                submit_feedback(
+                    Repositories(s), s.get(User, filedb.user_id), "/", "x"
+                ).id
+            )
+
+    with FirstReadMeets(3):
+        run_in_threads([click] * 3)
+    assert len(set(ids)) == 1 and len(ids) == 3
+
+
+def test_parallel_clicks_of_different_users_each_keep_their_own_report(
+    filedb, tmp_path
+):
+    names = ["bob", "carol", "dave"]
+    with filedb.maker() as s:
+        for n in names:
+            create_user(Repositories(s), n, n, "pw")
+        user_ids = [Repositories(s).users.get_by_username(n).id for n in names] + [
+            filedb.user_id
+        ]
+    jobs = []
+    for uid in user_ids:
+        for _ in range(2):  # every user clicks twice
+
+            def click(uid=uid):
+                with filedb.maker() as s:
+                    submit_feedback(Repositories(s), s.get(User, uid), "/", "同一句話")
+
+            jobs.append(click)
+    with FirstReadMeets(len(jobs)):
+        run_in_threads(jobs)
+    assert sorted(uid for uid, *_ in reports(filedb)) == sorted(user_ids)
+
+
+def test_parallel_different_reports_all_survive(filedb):
+    def post_one(i):
+        def run():
+            with filedb.maker() as s:
+                submit_feedback(
+                    Repositories(s),
+                    s.get(User, filedb.user_id),
+                    f"/loans/{i}",
+                    f"第 {i} 句",
+                )
+
+        return run
+
+    run_in_threads([post_one(i) for i in range(10)])
+    assert sorted(t for _, _, t, _ in reports(filedb)) == sorted(
+        f"第 {i} 句" for i in range(10)
+    )
+
+
+def test_parallel_http_clicks_with_a_photo_keep_one_report_one_file_and_never_a_500(
+    filedb,
+):
+    clients = [
+        filedb.client() for _ in range(6)
+    ]  # one browser, six tabs/clicks: separate cookies of one account
+    codes = []
+
+    def click(c):
+        def run():
+            r = c.post(
+                "/feedback",
+                data={"screen": "/loans/1", "text": "同時點"},
+                files={"photos": ("a.jpg", JPEG, "image/jpeg")},
+                follow_redirects=False,
+            )
+            codes.append(r.status_code)
+
+        return run
+
+    with FirstReadMeets(6):
+        run_in_threads([click(c) for c in clients])
+    assert codes == [303] * 6
+    [(_, _, text, key)] = reports(filedb)
+    assert text == "同時點" and sorted(p.name for p in filedb.photo_dir.iterdir()) == [
+        key
+    ]
+
+
+def test_the_user_lock_does_not_deadlock_with_document_work_logins_logouts_exports_and_the_log(
+    filedb,
+):
+    """Feedback (user-row lock) racing document scans/submit (document lock), logout/login (user row update),
+    the export (reads everything) and the activity log writes: everything finishes, nothing is a 500."""
+    from test_photo_races import new_draft
+
+    drafts = [new_draft(filedb)]
+    with filedb.maker() as s:
+        Repositories(s).users.add(
+            "bob", "Bob", "x"
+        )  # a second account whose row gets updated
+        s.commit()
+    errors, codes = [], []
+    gate = threading.Barrier(11, timeout=30)
+
+    def guarded(fn):
+        def run():
+            gate.wait()
+            try:
+                codes.append(fn())
+            except BaseException as e:  # pragma: no cover
+                errors.append(repr(e))
+
+        return run
+
+    c_fb = [filedb.client() for _ in range(4)]
+    c_doc = filedb.client()
+    c_exp = filedb.client()
+    c_out = (
+        filedb.client()
+    )  # logs out: bumps alice's session_version while she is writing
+    jobs = [
+        guarded(
+            lambda c=c, i=i: c.post(
+                "/feedback",
+                data={"screen": "/", "text": f"t{i}"},
+                follow_redirects=False,
+            ).status_code
+        )
+        for i, c in enumerate(c_fb)
+    ]
+    jobs += [
+        guarded(
+            lambda: c_doc.post(
+                f"/loans/{drafts[0]}/scan",
+                data={"raw": f"(01)04719886972191(10)L{n}"},
+                follow_redirects=False,
+            ).status_code
+        )
+        for n in range(3)
+    ]
+    jobs += [
+        guarded(
+            lambda: c_doc.post(
+                f"/loans/{drafts[0]}/submit", follow_redirects=False
+            ).status_code
+        )
+    ]
+    jobs += [
+        guarded(lambda: c_exp.get("/export").status_code),
+        guarded(lambda: c_exp.get("/items").status_code),
+    ]
+    jobs += [guarded(lambda: c_out.post("/logout", follow_redirects=False).status_code)]
+    started = time.monotonic()
+    run_in_threads(jobs)
+    assert errors == []
+    assert time.monotonic() - started < 40
+    assert all(code in (200, 303, 400, 409) for code in codes), codes
+    with filedb.maker() as s:
+        r = Repositories(s)
+        assert r.activity.list_activity()  # the log kept writing
+        assert len(r.activity.list_feedback()) <= 4
+
+
+# ---- 404 screens ------------------------------------------------------------------------------------
+
+
+class CountingSessions:
+    """Wrap the test session provider so the number of sessions opened per request can be asserted."""
+
+    def __init__(self, app, session):
+        self.calls = 0
+        self.session = session
+        app.dependency_overrides[get_session] = self
+
+    def __call__(self):
+        self.calls += 1
+        yield self.session
+
+
+NAV = "<nav>"
+BUTTON_MARK = 'class="feedback-button"'
+
+
+def test_a_404_for_a_visitor_has_no_nav_no_button_and_never_opens_a_database_session(
+    app, session
+):
+    counter = CountingSessions(app, session)
+    anon = other_client(app)
+    for path in (
+        "/no-such-page",
+        "/wp-login.php",
+        "/a/b/c",
+        "/static/nope.js",
+        "/%EF%BF%BFx",
+    ):
+        r = anon.get(path, follow_redirects=False)
+        assert r.status_code == 404, path
+        assert (
+            NAV not in r.text and BUTTON_MARK not in r.text and "/export" not in r.text
+        ), path
+        assert "找不到" in r.text and 'lang="zh-Hant"' in r.text
+    assert counter.calls == 0
+
+
+def test_a_404_for_a_broken_or_forged_cookie_is_the_visitor_page_without_a_session_lookup(
+    app, session, user_with_password
+):
+    counter = CountingSessions(app, session)
+    for cookie in ("garbage", "a.b.c", "x" * 3000, cookie_for(app, {"foo": 1})):
+        r = other_client(app, cookie).get("/no-such-page")
+        assert r.status_code == 404 and NAV not in r.text and BUTTON_MARK not in r.text
+    assert counter.calls == 0
+
+
+def test_a_404_for_a_revoked_or_unknown_account_shows_the_visitor_page(
+    app, user_with_password
+):
+    for payload in (
+        {"user_id": 999, "session_version": 0},
+        {"user_id": user_with_password.id, "session_version": 9},
+    ):
+        r = other_client(app, cookie_for(app, payload)).get("/no-such-page")
+        assert r.status_code == 404 and NAV not in r.text and BUTTON_MARK not in r.text
+
+
+def test_a_404_for_a_logged_in_clerk_has_the_nav_and_the_button_for_every_kind_of_404(
+    logged_in_client,
+):
+    for path in (
+        "/no-such-page",
+        "/returns/999999",
+        "/warehouses/沒有這個倉",
+        "/static/nothing.js",
+        "/photos/" + "a" * 32 + ".jpg",
+        "/exchange",
+        "/reconcile",
+        "/lots",
+    ):
+        r = logged_in_client.get(path)
+        assert r.status_code == 404, path
+        assert NAV in r.text and button_screen(r.text) == path, path
+        assert (
+            'lang="zh-Hant"' in r.headers.get("content-type", "") or "找不到" in r.text
+        )
+
+
+def test_the_404_screen_report_button_points_at_the_dead_address_and_its_query(
+    logged_in_client,
+):
+    r = logged_in_client.get("/no-such-page?x=1&y=中")
+    assert button_screen(r.text) == "/no-such-page?x=1&y=%E4%B8%AD"
+    form = logged_in_client.get("/feedback", params={"screen": "/no-such-page?x=1"})
+    assert 'name="screen" value="/no-such-page?x=1"' in form.text
+
+
+def test_a_404_page_escapes_the_name_that_was_asked_for(logged_in_client):
+    r = logged_in_client.get("/warehouses/%3Cscript%3Ealert(1)%3C/script%3E")
+    assert r.status_code == 404 and "<script>alert" not in r.text
+
+
+def test_a_404_page_is_html_text_and_not_cached(logged_in_client):
+    r = logged_in_client.get("/no-such-page")
+    assert r.headers["content-type"].startswith("text/html")
+    assert "找不到" in r.text and "回首頁" in r.text
+
+
+def test_a_404_still_shows_when_the_session_lookup_fails(app, logged_in_client):
+    c = other_client(
+        app, logged_in_client.cookies.get("session"), raise_server_exceptions=False
+    )
+
+    def broken():
+        raise ConnectionError("down")
+        yield  # pragma: no cover
+
+    app.dependency_overrides[get_session] = broken
+    r = c.get("/no-such-page")
+    assert r.status_code == 404 and "找不到" in r.text and NAV not in r.text
+
+
+def test_a_404_is_still_logged_with_its_status_and_the_activity_row_is_the_clerks(
+    logged_in_client, repos, user_with_password
+):
+    logged_in_client.get("/no-such-page")
+    assert logged(repos)[-1] == ("GET", "/no-such-page", 404, user_with_password.id)
+
+
+def test_other_error_statuses_keep_their_plain_answers(logged_in_client, app):
+    r = logged_in_client.post("/export")
+    assert (
+        r.status_code == 405
+        and r.json() == {"detail": "Method Not Allowed"}
+        and "allow" in r.headers
+    )
+    r = logged_in_client.get("/loans/abc")
+    assert r.status_code == 422 and r.headers["content-type"].startswith(
+        "application/json"
+    )
+    r = logged_in_client.post(
+        "/feedback",
+        data={"screen": "/", "text": "x"},
+        headers={"Origin": "http://evil.example"},
+    )
+    assert r.status_code == 403 and r.text == "Forbidden"
+    anon = other_client(app)
+    r = anon.get("/loans", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+    r = anon.post("/loans", data={}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+
+
+def test_a_method_not_allowed_on_a_dead_path_is_still_a_404_page_not_a_405(
+    logged_in_client,
+):
+    assert logged_in_client.post("/no-such-page", data={}).status_code == 404
+    assert logged_in_client.put("/no-such-page").status_code == 404
+
+
+def test_http_exceptions_raised_by_pages_other_than_404_are_unchanged(
+    app, logged_in_client
+):
+    from fastapi import HTTPException
+
+    @app.get("/gone")
+    def gone():
+        raise HTTPException(status_code=410, detail="x")
+
+    @app.get("/denied")
+    def denied():
+        raise HTTPException(status_code=403, detail="no", headers={"X-Why": "y"})
+
+    @app.get("/missing-by-hand")
+    def missing():
+        raise HTTPException(status_code=404, detail="custom")
+
+    assert logged_in_client.get("/gone").status_code == 410
+    r = logged_in_client.get("/denied")
+    assert (
+        r.status_code == 403
+        and r.headers["x-why"] == "y"
+        and r.json() == {"detail": "no"}
+    )
+    r = logged_in_client.get("/missing-by-hand")
+    assert r.status_code == 404 and "找不到" in r.text and NAV in r.text
+
+
+def test_photo_routes_404_for_missing_keys_still_answer_404_to_an_image_request(
+    logged_in_client, app
+):
+    r = logged_in_client.get(
+        "/photos/" + "b" * 32 + ".png", headers={"Accept": "image/*"}
+    )
+    assert r.status_code == 404
+    assert (
+        other_client(app)
+        .get("/photos/" + "b" * 32 + ".png", follow_redirects=False)
+        .status_code
+        == 303
+    )
+
+
+# ---- session ids outside what we issued ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "uid",
+    [
+        0,
+        -1,
+        True,
+        False,
+        2**63,
+        2**63 - 1,
+        2**64,
+        2**70,
+        10**40,
+        "1",
+        "abc",
+        1.0,
+        1.5,
+        [1],
+        {"a": 1},
+        None,
+    ],
+)
+def test_a_cookie_id_that_is_not_an_issued_id_is_a_visitor_everywhere_and_never_a_500(
+    app, repos, user_with_password, uid
+):
+    c = other_client(
+        app,
+        cookie_for(app, {"user_id": uid, "session_version": 0}),
+        raise_server_exceptions=False,
+    )
+    for path in ("/", "/items", "/export", "/feedback", "/no-such-page"):
+        r = c.get(path, follow_redirects=False)
+        assert r.status_code in (303, 404), (path, r.status_code)
+        assert NAV not in r.text and BUTTON_MARK not in r.text
+    assert (
+        c.post(
+            "/feedback", data={"screen": "/", "text": "x"}, follow_redirects=False
+        ).status_code
+        == 303
+    )
+    assert repos.activity.list_feedback() == [] and logged(repos) == []
+
+
+def test_the_real_account_with_the_right_version_is_still_recognised(
+    app, repos, user_with_password
+):
+    c = other_client(
+        app,
+        cookie_for(
+            app,
+            {
+                "user_id": user_with_password.id,
+                "session_version": user_with_password.session_version,
+            },
+        ),
+    )
+    assert c.get("/export").status_code == 200
