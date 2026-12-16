@@ -813,7 +813,10 @@ def test_movement_repository_offers_no_way_to_change_or_remove_movements():
         for n, _ in inspect.getmembers(MovementRepo, inspect.isfunction)
         if not n.startswith("_")
     }
-    assert public == {"add_many", "by_document", "get", "sums", "trays"}  # by_document: read-only query added by ticket #8  # trays: read-only query added by ticket #5
+    assert public == {
+        "add_many", "by_document", "get", "sums", "trays",
+        "warehouse_item_totals",  # read-only query added by ticket #11
+    }  # by_document: read-only query added by ticket #8  # trays: read-only query added by ticket #5
     for banned in (
         "update",
         "delete",

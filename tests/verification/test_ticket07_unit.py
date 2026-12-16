@@ -1410,7 +1410,10 @@ def test_the_movement_repository_still_only_adds_and_reads():
         for n, f in inspect.getmembers(MovementRepo, inspect.isfunction)
         if not n.startswith("_")
     }
-    assert public == {"add_many", "by_document", "get", "sums", "trays"}  # by_document: read-only query added by ticket #8
+    assert public == {
+        "add_many", "by_document", "get", "sums", "trays",
+        "warehouse_item_totals",  # read-only query added by ticket #11
+    }  # by_document: read-only query added by ticket #8
     src = (APP / "repositories" / "movements.py").read_text()
     for forbidden in ("update(", "delete(", "insert(", ".merge("):
         assert forbidden not in src

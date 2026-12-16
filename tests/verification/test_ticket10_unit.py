@@ -3200,7 +3200,6 @@ def test_a_404_for_a_logged_in_clerk_has_the_nav_and_the_button_for_every_kind_o
         "/static/nothing.js",
         "/photos/" + "a" * 32 + ".jpg",
         "/exchange",
-        "/reconcile",
         "/lots",
     ):
         r = logged_in_client.get(path)
