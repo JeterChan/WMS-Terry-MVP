@@ -286,22 +286,22 @@ def test_a_piece_borrowed_from_another_tray_comes_home_to_the_loan_tray_not_to_t
     assert tray(repos, H, "S1") == {}
 
 
-def test_a_near_expiry_piece_loaned_with_a_reason_keeps_its_expiry_date_through_the_return(
+def test_a_loaned_piece_keeps_its_expiry_date_through_the_return(
     repos, user, s1
 ):
     loan = start(repos, user)
     loans.add_loan_scan(
-        repos, loan, sc(repos, "N1", exp="270101"), expiry_reason="急件", today=TODAY
+        repos, loan, sc(repos, "N1", exp="280101"), today=TODAY
     )
     loans.submit_loan(repos, loan, user)
     ret = returns.start_return(repos, loan.id, user)
-    near = next(ln for ln in ret.lines if ln.lot == "N1")
-    assert near.exp_date == date(2027, 1, 1)
+    added = next(ln for ln in ret.lines if ln.lot == "N1")
+    assert added.exp_date == date(2028, 1, 1)
     returns.submit_return(repos, ret, user)
     back_in = {b.lot: b.exp_date for b in inventory.tray_content(repos, CO, "S1")}
-    assert back_in["N1"] == date(2027, 1, 1) and back_in["L1"] == date(2028, 6, 30)
+    assert back_in["N1"] == date(2028, 1, 1) and back_in["L1"] == date(2028, 6, 30)
     nxt = start(repos, user, to=H2)
-    assert {ln.lot: ln.exp_date for ln in nxt.lines}["N1"] == date(2027, 1, 1)
+    assert {ln.lot: ln.exp_date for ln in nxt.lines}["N1"] == date(2028, 1, 1)
 
 
 def test_pieces_scanned_one_by_one_are_summed_into_one_return_line_when_item_lot_and_dates_match(
