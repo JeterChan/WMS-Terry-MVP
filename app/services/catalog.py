@@ -70,7 +70,7 @@ def _checked_rows(rows: Iterable[Sequence[object]]) -> Iterator[list[str]]:
         yield [_cell_text(v) for v in cells]
 
 
-def _rows_to_ec(rows: Iterable[list[str]]) -> list[EcRow]:
+def _rows_to_ec(rows: Iterable[list[str]], require_warehouses: bool = False) -> list[EcRow]:
     iterator = iter(rows)
     header = None
     for scanned, row in enumerate(iterator):
@@ -84,6 +84,10 @@ def _rows_to_ec(rows: Iterable[list[str]]) -> list[EcRow]:
     col = {name: i for i, name in enumerate(header)}
     if NAME_HEADER not in col:
         raise ReportFormatError(f"表頭缺少「{NAME_HEADER}」欄")
+    if require_warehouses:
+        missing = [w for w in TRACKED_WAREHOUSES if w not in col]
+        if missing:
+            raise ReportFormatError(f"表頭缺少倉庫欄：{'、'.join(missing)}")
 
     def cell(row: list[str], name: str) -> str:
         i = col.get(name)
@@ -121,7 +125,7 @@ def _check_zip_is_not_a_bomb(data: bytes) -> None:
             raise ReportFormatError("xlsx 壓縮比異常，已拒絕")
 
 
-def _read_xlsx(data: bytes) -> list[EcRow]:
+def _read_xlsx(data: bytes, require_warehouses: bool) -> list[EcRow]:
     _check_zip_is_not_a_bomb(data)
     try:
         workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
@@ -131,7 +135,7 @@ def _read_xlsx(data: bytes) -> list[EcRow]:
         sheet = workbook.active
         sheet.reset_dimensions()  # do not trust the <dimension> tag, in either direction
         rows = sheet.iter_rows(max_col=MAX_COLUMNS + 1, values_only=True)
-        return _rows_to_ec(_checked_rows(rows))
+        return _rows_to_ec(_checked_rows(rows), require_warehouses)
     except ReportFormatError:
         raise
     except Exception:  # malformed or hostile XML (defusedxml refuses entity tricks)
@@ -140,7 +144,7 @@ def _read_xlsx(data: bytes) -> list[EcRow]:
         workbook.close()
 
 
-def _read_csv(data: bytes) -> list[EcRow]:
+def _read_csv(data: bytes, require_warehouses: bool) -> list[EcRow]:
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -149,19 +153,21 @@ def _read_csv(data: bytes) -> list[EcRow]:
         except UnicodeDecodeError:
             raise ReportFormatError("CSV 編碼無法辨識（需為 UTF-8 或 cp950）") from None
     try:
-        return _rows_to_ec(_checked_rows(csv.reader(io.StringIO(text))))
+        return _rows_to_ec(_checked_rows(csv.reader(io.StringIO(text))), require_warehouses)
     except csv.Error:
         raise ReportFormatError("無法讀取 CSV 檔案") from None
 
 
-def parse_ec_report(data: bytes, filename: str) -> list[EcRow]:
+def parse_ec_report(data: bytes, filename: str, require_warehouses: bool = False) -> list[EcRow]:
+    """Read an EC report. With require_warehouses, a header without all 5 tracked warehouses is refused
+    (a missing column would otherwise read as 0 and make reconciliation invent differences)."""
     if len(data) > MAX_UPLOAD_BYTES:
         raise ReportFormatError("檔案超過 10 MB 上限")
     name = filename.lower()
     if name.endswith(".xlsx"):
-        return _read_xlsx(data)
+        return _read_xlsx(data, require_warehouses)
     if name.endswith(".csv"):
-        return _read_csv(data)
+        return _read_csv(data, require_warehouses)
     raise ReportFormatError("只支援 xlsx 或 CSV 檔案")
 
 

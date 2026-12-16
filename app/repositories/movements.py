@@ -37,6 +37,16 @@ class TrayLocation:
     lots: int
 
 
+@dataclass
+class WarehouseItemTotal:
+    """Net pieces of one item in one warehouse, over every lot and every tray."""
+
+    warehouse: str
+    item_code: str
+    item_name: str
+    qty: int
+
+
 class MovementRepo:
     """Movements are append-only (ADR 0001): this repository can add and query, never change."""
 
@@ -134,3 +144,23 @@ class MovementRepo:
             .order_by(per_lot.c.wh, per_lot.c.tray)
         )
         return [TrayLocation(wh, tray, int(qty), int(lots)) for wh, tray, qty, lots in self.session.execute(stmt)]
+
+    def warehouse_item_totals(self, warehouses: list[str]) -> list[WarehouseItemTotal]:
+        """Per warehouse and item: inflow minus outflow over all lots and trays, nonzero sums only.
+
+        Moves inside one warehouse (tray tags, loose to tray) cancel out. Negative sums are reported.
+        """
+        inflow = select(Movement.to_wh.label("wh"), Movement.item_code, Movement.qty.label("qty")).where(
+            Movement.to_wh.in_(warehouses)
+        )
+        outflow = select(Movement.from_wh, Movement.item_code, -Movement.qty).where(Movement.from_wh.in_(warehouses))
+        flows = union_all(inflow, outflow).subquery()
+        total = func.sum(flows.c.qty)
+        stmt = (
+            select(flows.c.wh, flows.c.item_code, Item.name, total)
+            .join(Item, Item.code == flows.c.item_code)
+            .group_by(flows.c.wh, flows.c.item_code, Item.name)
+            .having(total != 0)
+            .order_by(flows.c.item_code, flows.c.wh)
+        )
+        return [WarehouseItemTotal(wh, code, name, int(qty)) for wh, code, name, qty in self.session.execute(stmt)]
