@@ -150,7 +150,6 @@ def add_line(
     reason: str | None = None,
     source: str = "scan",
     source_tray: str | None = None,
-    expiry_reason: str | None = None,
 ) -> DocumentLine:
     """Add a scanned lot to a draft. An item missing from the master needs a reason."""
     _require_draft(doc)
@@ -169,7 +168,6 @@ def add_line(
             source=source,
             source_tray=source_tray,
             reason=reason,
-            expiry_reason=expiry_reason,
         )
     )
     repos.commit()

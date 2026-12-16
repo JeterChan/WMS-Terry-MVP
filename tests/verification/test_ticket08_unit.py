@@ -286,14 +286,13 @@ def test_a_piece_borrowed_from_another_tray_comes_home_to_the_loan_tray_not_to_t
     assert tray(repos, H, "S1") == {}
 
 
-def test_a_near_expiry_piece_loaned_with_a_reason_keeps_its_expiry_date_through_the_return(
+def test_a_piece_that_nears_expiry_after_it_was_lent_keeps_its_expiry_date_through_the_return(
     repos, user, s1
 ):
     loan = start(repos, user)
-    loans.add_loan_scan(
-        repos, loan, sc(repos, "N1", exp="270101"), expiry_reason="急件", today=TODAY
-    )
-    loans.submit_loan(repos, loan, user)
+    lent_on = date(2025, 1, 1)  # two years of shelf life left then, so it may be lent
+    loans.add_loan_scan(repos, loan, sc(repos, "N1", exp="270101"), today=lent_on)
+    loans.submit_loan(repos, loan, user, today=lent_on)
     ret = returns.start_return(repos, loan.id, user)
     near = next(ln for ln in ret.lines if ln.lot == "N1")
     assert near.exp_date == date(2027, 1, 1)
