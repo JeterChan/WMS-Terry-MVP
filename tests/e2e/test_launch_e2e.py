@@ -28,8 +28,10 @@ def _free_port() -> int:
 @pytest.fixture(scope="module")
 def prod_server(tmp_path_factory):
     (web,) = yaml.safe_load((ROOT / "render.yaml").read_text())["services"]
-    # The command as written, with the virtualenv of this test run standing in for Render's .venv.
-    start = web["startCommand"].replace(".venv/bin/", "")
+    # The command as written, except that the virtualenv of this test run (first on PATH) stands in for
+    # the one `uv sync` builds on Render: `uv run --no-dev` here would try to reshape the developer's .venv.
+    start = web["startCommand"].replace("uv run --frozen --no-dev ", "")
+    assert start != web["startCommand"]
     assert "alembic upgrade head" in start and "--proxy-headers" in start
     db = tmp_path_factory.mktemp("launch") / "launch.db"
     plain = {v["key"]: v["value"] for v in web["envVars"] if "value" in v}
