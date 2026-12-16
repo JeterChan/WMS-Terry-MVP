@@ -1254,6 +1254,7 @@ dependencies = [
 dev = [
     { name = "pytest" },
     { name = "pytest-playwright" },
+    { name = "pyyaml" },
 ]
 
 [package.metadata]
@@ -1276,4 +1277,5 @@ requires-dist = [
 dev = [
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-playwright", specifier = ">=0.10.0" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
 ]
