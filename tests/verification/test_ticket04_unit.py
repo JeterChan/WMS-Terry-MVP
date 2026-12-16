@@ -658,8 +658,9 @@ def test_an_empty_document_stays_a_draft(repos, user):
     assert doc.status == "draft" and doc.submitted_at is None
 
 
-def test_only_inbound_and_baseline_documents_can_be_submitted_with_submit_simple(repos, user):
-    doc = documents.create_document(repos, "exchange_out", "冠亞暫存倉", "冠亞倉", user)
+def test_only_inbound_exchange_and_baseline_documents_can_be_submitted_with_submit_simple(repos, user):
+    # ticket #12 made exchange_out a supported kind, so a loan stands in for "not supported"
+    doc = documents.create_document(repos, "loan", "冠亞暫存倉", "林口長庚", user, tray_no="S1")
     with pytest.raises(InvalidInput):
         documents.submit_simple(repos, doc, user)
 

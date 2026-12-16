@@ -16,6 +16,7 @@ from app.services.errors import NotFound
 from app.web import (
     auth_routes,
     baseline_routes,
+    exchange_routes,
     export_routes,
     feedback_routes,
     inbound_routes,
@@ -93,6 +94,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(items_routes.router)
     app.include_router(inbound_routes.router)
     app.include_router(baseline_routes.router)
+    app.include_router(exchange_routes.router)
     app.include_router(loan_routes.router)
     app.include_router(return_routes.router)
     app.include_router(reconcile_routes.router)
