@@ -4,6 +4,7 @@ Real uvicorn on a free port with ENV=prod and dummy secrets; the database is a m
 (the migration is part of the command), nothing is sent to Render or Supabase.
 """
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -47,7 +48,8 @@ def prod_server(tmp_path_factory):
         "SUPABASE_SERVICE_KEY": "dummy",
     }
     proc = subprocess.Popen(
-        ["sh", "-c", start], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        ["sh", "-c", start], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        start_new_session=True,  # the shell and the uvicorn it starts form one group, stopped together below
     )
     base = f"http://127.0.0.1:{port}"
     try:
@@ -63,11 +65,11 @@ def prod_server(tmp_path_factory):
             raise RuntimeError("start command did not come up")
         yield base, db
     finally:
-        proc.terminate()
+        os.killpg(proc.pid, signal.SIGTERM)
         try:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
-            proc.kill()
+            os.killpg(proc.pid, signal.SIGKILL)
 
 
 def test_the_start_command_migrates_before_serving(prod_server):
