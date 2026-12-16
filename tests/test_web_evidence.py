@@ -349,3 +349,25 @@ def test_a_burst_of_requests_on_a_tiny_connection_pool_neither_waits_on_itself_n
     assert codes == [200] * 8
     with maker() as s:
         assert len(Repositories(s).activity.list_activity()) == 8
+
+
+def test_a_signed_cookie_with_a_user_id_beyond_64_bits_is_a_visitor_not_a_500(client, repos):
+    import base64
+    import json
+
+    from itsdangerous import TimestampSigner
+
+    for huge in (2**64, 2**63, 10**30, -1, 0, True, "1", 1.5):
+        data = base64.b64encode(json.dumps({"user_id": huge, "session_version": 0}).encode())
+        c = TestClient(client.app, headers={"Origin": "http://testserver"})
+        c.cookies.set("session", TimestampSigner("test-secret").sign(data).decode())
+        r = c.get("/", follow_redirects=False)
+        assert (r.status_code, r.headers["location"]) == (303, "/login"), huge
+    assert logged(repos) == []
+
+
+def test_the_not_found_page_keeps_the_nav_and_the_button_for_a_logged_in_clerk_only(client, logged_in_client):
+    page = logged_in_client.get("/no-such-page")
+    assert page.status_code == 404 and "這裡不符合實際" in page.text and "<nav>" in page.text
+    anonymous = TestClient(client.app).get("/warehouses/nope/trays/x")
+    assert "這裡不符合實際" not in anonymous.text

@@ -5,15 +5,10 @@ and a failure is dropped (with a one-line warning that names no request data).
 """
 
 import logging
-from collections.abc import Callable
-from typing import Any
-
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
 
-from app.auth import SESSION_KEY, session_user
-from app.db import get_session
-from app.repositories import Repositories
+from app.auth import SESSION_KEY, session_user, with_repos
 from app.services import evidence
 
 logger = logging.getLogger(__name__)
@@ -26,18 +21,8 @@ def is_excluded(path: str) -> bool:
     return any(path == prefix or path.startswith(prefix + "/") for prefix in EXCLUDED_PREFIXES)
 
 
-def _with_repos(app: FastAPI, work: Callable[[Repositories], Any]) -> Any:
-    """Run `work` with repositories on a fresh session (the same provider the pages use)."""
-    provider = app.dependency_overrides.get(get_session, get_session)
-    sessions = provider()
-    session = next(sessions)
-    try:
-        return work(Repositories(session))
-    except BaseException:
-        session.rollback()
-        raise
-    finally:
-        sessions.close()
+def _with_repos(app: FastAPI, work):
+    return with_repos(app, work)
 
 
 def resolve_user_id(app: FastAPI, request: Request) -> int | None:

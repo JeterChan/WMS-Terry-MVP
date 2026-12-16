@@ -47,10 +47,33 @@ SESSION_VERSION_KEY = "session_version"
 def session_user(request: Request, repos: Repositories) -> User | None:
     """The user this request's session cookie is currently valid for, if any."""
     user_id = request.session.get(SESSION_KEY)
-    user = repos.users.get(user_id) if user_id is not None else None
+    # A signed cookie only ever holds ids we issued; anything else (even a huge number) is a visitor.
+    valid = type(user_id) is int and 0 < user_id < 2**63
+    user = repos.users.get(user_id) if valid else None
     if user is None or request.session.get(SESSION_VERSION_KEY) != user.session_version:
         return None
     return user
+
+
+def with_repos(app, work):
+    """Run `work(repos)` on a fresh session from the same provider the pages use, then release it."""
+    provider = app.dependency_overrides.get(get_session, get_session)
+    sessions = provider()
+    session = next(sessions)
+    try:
+        return work(Repositories(session))
+    except BaseException:
+        session.rollback()
+        raise
+    finally:
+        sessions.close()
+
+
+def optional_user(request: Request) -> User | None:
+    """The logged-in user, or None for a visitor (never redirects): for screens shown to anyone."""
+    if request.session.get(SESSION_KEY) is None:
+        return None
+    return with_repos(request.app, lambda repos: session_user(request, repos))
 
 
 def current_user(request: Request, session: Session = Depends(get_session)) -> User:

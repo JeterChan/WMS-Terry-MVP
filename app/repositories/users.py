@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.models import User
@@ -25,3 +25,12 @@ class UserRepo:
         self.session.add(user)
         self.session.flush()
         return user
+
+    def lock(self, user_id: int) -> None:
+        """Take the user's lock until the transaction ends, so this user's writes queue up one behind another.
+
+        A no-op UPDATE of the row: a row lock on PostgreSQL, the write lock on SQLite.
+        """
+        self.session.execute(
+            update(User).where(User.id == user_id).values(id=User.id).execution_options(synchronize_session=False)
+        )

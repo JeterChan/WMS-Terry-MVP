@@ -264,3 +264,26 @@ def test_the_same_report_sent_twice_in_a_moment_is_kept_once(repos, user, store)
     assert len(repos.activity.list_feedback()) == 1 and stored(store) == [first.photo_key]
     other = submit_feedback(repos, user, "/loans/2", "雙擊")  # another screen is another report
     assert other.id != first.id
+
+
+# ---- characters XML 1.0 cannot hold (U+FFFE, U+FFFF) --------------------------------------------
+
+
+@pytest.mark.parametrize("bad", ["￾", "￿"])
+def test_feedback_text_and_screen_with_an_xml_noncharacter_are_refused(repos, user, bad):
+    with pytest.raises(InvalidInput):
+        submit_feedback(repos, user, "/", f"a{bad}b")
+    with pytest.raises(InvalidInput):
+        submit_feedback(repos, user, f"/a{bad}", "文字")
+    assert repos.activity.list_feedback() == []
+
+
+def test_a_logged_path_with_an_xml_noncharacter_is_written_percent_encoded(repos, user):
+    log_request(repos, user.id, "GET", "/x￾y￿z", 404)
+    assert repos.activity.list_activity()[0].path == "/x%EF%BF%BEy%EF%BF%BFz"
+
+
+def test_a_stored_xml_noncharacter_is_dropped_from_the_export_and_the_file_stays_readable(repos):
+    wb, names = item_names(repos, "a￾b￿c", "中￿文")
+    assert names == ["abc", "中文"]
+    assert wb.sheetnames == SHEETS

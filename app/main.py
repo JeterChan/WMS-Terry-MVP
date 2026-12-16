@@ -2,10 +2,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
+from app.auth import optional_user
 from app.config import Settings
 from app.photos import get_photo_store
 from app.services.errors import NotFound
@@ -45,7 +49,22 @@ async def check_origin(request: Request, call_next):
 
 
 async def not_found_page(request: Request, exc: NotFound):
-    return templates.TemplateResponse(request, "error.html", {"user": None, "message": str(exc)}, status_code=404)
+    return await _not_found_response(request, str(exc))
+
+
+async def unknown_page(request: Request, exc: StarletteHTTPException):
+    """A path that is no page at all gets the same screen (and report button); other statuses stay as they were."""
+    if exc.status_code != 404:
+        return await http_exception_handler(request, exc)
+    return await _not_found_response(request, "找不到此頁面")
+
+
+async def _not_found_response(request: Request, message: str):
+    try:
+        user = await run_in_threadpool(optional_user, request)
+    except Exception:  # the page must still be shown
+        user = None
+    return templates.TemplateResponse(request, "error.html", {"user": user, "message": message}, status_code=404)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -59,6 +78,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.photo_store = get_photo_store(settings)
     app.middleware("http")(check_origin)
     app.add_exception_handler(NotFound, not_found_page)
+    app.add_exception_handler(StarletteHTTPException, unknown_page)
     app.add_middleware(ActivityMiddleware)  # outside check_origin (refusals are logged too), inside the session
     app.add_middleware(
         SessionMiddleware,
