@@ -22,6 +22,9 @@
 - `MovementRepo` 只提供新增與查詢，不提供修改或刪除；記錯時用 `inventory.reverse()` 新增一筆反向紀錄更正。
 - 數量一律是正整數。庫存加總可以是負數，系統不會因為負數擋下操作，差異交給對帳揭露。
 - 倉庫固定 7 個實體倉庫，另加 2 個虛擬地點，清單見 Task 2 的 `WAREHOUSES`，名稱照抄。
+- **環境與密鑰**：`Settings.env` 為 `dev` 或 `prod`；`prod` 時 `create_app` 若發現 `secret_key` 是預設值 `dev` 或短於 32 字元就拒絕啟動。session cookie 為 `SameSite=lax`、12 小時過期、`prod` 時加 `Secure`。
+- **登出即撤銷**：`User.session_version`（預設 0）。登入時寫入 session，`current_user` 版本不符就導向 `/login`；登出時 `accounts.revoke_sessions` 遞增版本，讓被複製的 cookie 失效。
+- **CSRF**：`create_app` 的 middleware 對 POST／PUT／PATCH／DELETE 要求 `Origin`（缺少時用 `Referer`）的 scheme＋host 與請求本身相同，否則回 403；測試用的 client 要帶相符的 `Origin`。部署在反向代理後面時，uvicorn 要加 `--proxy-headers`，scheme 才會是 https。
 - 不做：任何 AI／Agent、新品建檔、出貨盤範本、組、孔洞、EC 串接、相機掃碼。
 - **測試規則**：
   - 測試資料庫用 SQLite in-memory；資料模型只用跨資料庫的通用型別。

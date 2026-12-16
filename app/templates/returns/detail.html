@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}{{ doc.number }} - 批號追蹤 PoC{% endblock %}
+{% block head %}<style>
+  main { max-width: 96rem; }
+  .compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; align-items: start; }
+  .compare > * { min-width: 0; }
+</style>{% endblock %}
+{% block content %}
+{% set base = "/returns/" ~ doc.id %}
+<h1>{{ doc.number }}　{{ "已送出" if doc.status == "submitted" else "草稿" }}</h1>
+<p>{{ doc.from_wh }} → {{ doc.to_wh }}・出貨盤 {{ doc.tray_no }}・退回借出單 <a href="/loans/{{ doc.loan_id }}">{{ loan.number }}</a></p>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if doc.needs_physical_check %}
+<p class="error">需要實物核對：{{ doc.physical_check_reason }}</p>
+{% endif %}
+
+<div class="compare">
+<div>
+{% with photo_list = loan_photos, section_id = "loan-photos", section_title = "借出照片（" ~ loan.number ~ "）", upload_to = "" %}{% include "_photos.html" %}{% endwith %}
+</div>
+<div>
+{% with photo_list = return_photos, section_id = "return-photos", section_title = "退回照片", upload_to = (base ~ "/photos") if doc.status == "draft" else "" %}{% include "_photos.html" %}{% endwith %}
+</div>
+<div>
+<h2>出貨內容</h2>
+{% if doc.status == "draft" %}
+<p>下表是借出時實際送到醫院的內容；逐行填入醫院用掉的件數（0 到借出件數），沒用掉的會回到公司倉庫的同一個出貨盤。</p>
+{% endif %}
+<table>
+  <thead><tr><th>品項編碼</th><th>品項名稱</th><th>批號</th><th>製造日期</th><th>效期</th><th>借出數</th><th>用掉件數</th>{% if doc.status == "submitted" %}<th>退回件數</th>{% endif %}</tr></thead>
+  <tbody>
+    {% for line in doc.lines %}
+    <tr>
+      <td>{{ line.item_code }}</td><td>{{ line.item.name }}</td><td>{{ line.lot or "" }}</td>
+      <td>{{ line.mfg_date or "" }}</td><td>{{ line.exp_date or "" }}</td><td>{{ line.qty }}</td>
+      {% if doc.status == "draft" %}
+      <td>
+        <form method="post" action="{{ base }}/lines/{{ line.id }}/used">
+          <input name="used" value="{{ line.used_qty or 0 }}" size="5" inputmode="numeric" aria-label="用掉件數" required>
+          <button type="submit">儲存</button>
+        </form>
+      </td>
+      {% else %}
+      <td>{{ line.used_qty or 0 }}</td><td>{{ line.qty - (line.used_qty or 0) }}</td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+</div>
+
+{% if doc.status == "draft" %}
+<section>
+  <h2>需要實物核對</h2>
+  <form method="post" action="{{ base }}/physical-check">
+    <label>原因 <input name="reason" value="{{ doc.physical_check_reason or '' }}" maxlength="500" size="40" required></label>
+    <button type="submit">需要實物核對</button>
+  </form>
+</section>
+<form method="post" action="{{ base }}/submit"><p><button type="submit">送出</button></p></form>
+{% else %}
+<p>已送出，不能再修改。<a href="{{ base }}/replenishment">補貨清單</a>　<a href="{{ doc.tray_no | tray_url(doc.to_wh) }}">查看 {{ doc.to_wh }} 的出貨盤 {{ doc.tray_no }}</a></p>
+{% endif %}
+<p><a href="/returns">回退回列表</a></p>
+{% endblock %}

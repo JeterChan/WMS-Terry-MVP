@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}{{ doc.number }} - 批號追蹤 PoC{% endblock %}
+{% block content %}
+{% set base = flow.prefix ~ "/" ~ doc.id %}
+<h1>{{ doc.number }}　{{ "已送出" if doc.status == "submitted" else "草稿" }}</h1>
+{% if doc.kind in ("baseline", "loan") %}
+<p>{{ doc.from_wh }} → {{ doc.to_wh }}・出貨盤 {{ doc.tray_no }}</p>
+{% else %}
+<p>{{ doc.from_wh }} → {{ doc.to_wh }}</p>
+{% endif %}
+{% if doc.kind == "inbound" and doc.pairing_overridden %}
+<p class="error">提醒：入庫的公司倉庫「{{ doc.to_wh }}」與原廠倉「{{ doc.from_wh }}」配對的倉庫不同（配對倉庫是「{{ paired }}」），已記錄在單據上。</p>
+{% endif %}
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+{% if doc.status == "draft" %}
+  {% with action = base ~ "/scan" %}{% include "_scan.html" %}{% endwith %}
+  {% if pending_scan %}{% include "_bind.html" %}{% endif %}
+{% endif %}
+
+{% if doc.kind == "loan" and doc.status == "draft" and shortfall %}
+<section>
+  <h2>此盤比上次出貨少了</h2>
+  <p>相較上一張已送出的借出單 {{ last_loan.number }}，出貨盤 {{ doc.tray_no }} 目前少了以下批號：</p>
+  <table>
+    <thead><tr><th>品項編碼</th><th>品項名稱</th><th>批號</th><th>製造日期</th><th>效期</th><th>少了幾件</th></tr></thead>
+    <tbody>
+      {% for r in shortfall %}
+      <tr>
+        <td>{{ r.item_code }}</td><td>{{ r.item_name }}</td><td>{{ r.lot or "" }}</td>
+        <td>{{ r.mfg_date or "" }}</td><td>{{ r.exp_date or "" }}</td><td>{{ r.qty }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+<h2>{{ "出貨內容" if doc.kind == "loan" else "掃描行" }}</h2>
+{% if doc.kind == "loan" and doc.status == "draft" %}
+<p>已帶入出貨盤目前的內容；只要掃這次補進盤裡的材料。重掃已帶入的材料只會增加「已確認」，不會多加一件。帶入但這次不放進盤的材料按「移出此件」，送出後它留在公司倉庫的散貨。</p>
+{% endif %}
+{% if doc.lines %}
+<table>
+  <thead><tr><th>品項編碼</th><th>品項名稱</th><th>批號</th><th>製造日期</th><th>效期</th><th>數量</th>{% if doc.kind == "loan" %}<th>來源</th><th>已確認</th>{% endif %}<th>原因</th>{% if doc.status == "draft" %}<th></th>{% endif %}</tr></thead>
+  <tbody>
+    {% for line in doc.lines %}
+    <tr>
+      <td>{{ line.item_code }}</td><td>{{ line.item.name }}</td><td>{{ line.lot or "" }}</td>
+      <td>{{ line.mfg_date or "" }}</td><td>{{ line.exp_date or "" }}</td>
+      {% if doc.status == "draft" and line.source != "prefill" %}
+      <td>
+        <form method="post" action="{{ base }}/lines/{{ line.id }}/qty">
+          <input name="qty" value="{{ line.qty }}" size="5" inputmode="numeric" required>
+          <button type="submit">改數量</button>
+        </form>
+      </td>
+      {% else %}
+      <td>{{ line.qty }}</td>
+      {% endif %}
+      {% if doc.kind == "loan" %}
+      <td>{% if line.source == "prefill" %}帶入{% else %}補入{% if line.source_tray %}（取自出貨盤 <a href="{{ line.source_tray | tray_url(doc.from_wh) }}">{{ line.source_tray }}</a>）{% endif %}{% endif %}</td>
+      <td>{% if line.source == "prefill" %}{{ line.confirmed_qty }} / {{ line.qty }}{% endif %}</td>
+      {% endif %}
+      <td>
+        {% if line.removed %}已移出：{{ line.reason }}{% else %}{{ line.reason or "" }}{% endif %}
+      </td>
+      {% if doc.status == "draft" %}
+      <td>
+        {% if line.source != "prefill" %}
+        <form method="post" action="{{ base }}/lines/{{ line.id }}/delete"><button type="submit">刪除</button></form>
+        {% elif doc.kind == "loan" and not line.removed %}
+        <form method="post" action="{{ base }}/lines/{{ line.id }}/remove">
+          <select name="reason" aria-label="移出原因">
+            {% for r in remove_reasons %}<option value="{{ r }}">{{ r }}</option>{% endfor %}
+          </select>
+          <button type="submit">移出此件</button>
+        </form>
+        {% endif %}
+      </td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>{{ "出貨盤目前沒有內容，請掃描要出貨的材料。" if doc.kind == "loan" else "尚未掃描任何材料。" }}</p>
+{% endif %}
+
+{% if flow.photos %}
+{% with photo_list = photos, section_id = "loan-photos", section_title = "整盤照片", upload_to = (base ~ "/photos") if doc.status == "draft" else "" %}{% include "_photos.html" %}{% endwith %}
+{% endif %}
+
+{% if doc.status == "draft" %}
+<form method="post" action="{{ base }}/submit"><p><button type="submit">送出</button></p></form>
+{% else %}
+{% if doc.kind == "baseline" %}
+<p>已送出，不能再修改。<a href="{{ doc.tray_no | tray_url(doc.to_wh) }}">查看出貨盤 {{ doc.tray_no }} 內容</a></p>
+{% elif doc.kind == "loan" %}
+<p>已送出，不能再修改。<a href="{{ doc.tray_no | tray_url(doc.to_wh) }}">查看 {{ doc.to_wh }} 的出貨盤 {{ doc.tray_no }} 內容</a>　<a href="{{ doc.tray_no | tray_url(doc.from_wh) }}">查看 {{ doc.from_wh }} 的出貨盤 {{ doc.tray_no }}</a></p>
+{% elif doc.kind == "exchange_out" %}
+<p>已送出，不能再修改。<a href="/warehouses/{{ doc.from_wh | urlencode }}">查看 {{ doc.from_wh }} 庫存</a></p>
+{% else %}
+<p>已送出，不能再修改。<a href="/warehouses/{{ doc.to_wh | urlencode }}">查看 {{ doc.to_wh }} 庫存</a></p>
+{% endif %}
+{% endif %}
+<p><a href="{{ flow.prefix }}">回{{ flow.list_label }}</a></p>
+{% endblock %}

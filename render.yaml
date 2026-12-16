@@ -1,0 +1,54 @@
+# Render Blueprint for the lot-tracking PoC: one Python web service, database and photos on Supabase.
+# Step by step (Traditional Chinese): README.md, section 「上線到 Render + Supabase」.
+#
+# Nothing secret lives in this file. Variables with `sync: false` are asked for in the Render
+# dashboard when the Blueprint is created; their values never reach the repository.
+services:
+  - type: web
+    name: wms-terry-poc
+    runtime: python
+    # Singapore is the closest Render region to Taiwan; create the Supabase project in a nearby region too.
+    region: singapore
+    # `free` sleeps after 15 idle minutes (the first request then takes about a minute). Use `starter`
+    # on the days the warehouse is actually trying it.
+    plan: free
+
+    # uv installs exactly what uv.lock says, without the test tools. `pip install uv` is a no-op when
+    # Render already ships uv. The virtualenv ends up in .venv of the project folder; `uv run` at start
+    # reuses it (and would rebuild it from uv.lock if it were missing).
+    buildCommand: pip install uv && uv sync --frozen --no-dev
+
+    # Migrations first (a failed one stops the start, so the old version keeps running), then the app.
+    # Render has no pre-deploy hook on the free plan, which is why the migration is part of the start.
+    #
+    # --proxy-headers: Render ends TLS in front of the app. Without it the app sees plain http, and
+    #   the CSRF check (request origin must equal the page's own origin, https) refuses every POST.
+    # --forwarded-allow-ips='*': uvicorn only believes X-Forwarded-* from the listed addresses, by
+    #   default 127.0.0.1 only. Render's proxy connects from private addresses that are not published
+    #   and can change, so a narrower list could silently break every form. '*' is safe here because
+    #   the service port is not reachable from the internet except through Render's proxy.
+    startCommand: >-
+      uv run --frozen --no-dev alembic upgrade head &&
+      uv run --frozen --no-dev uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
+
+    # No login, no database access: answers as soon as the app is up (the migration has already run).
+    healthCheckPath: /healthz
+
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: ENV
+        value: prod
+      - key: PHOTO_BACKEND
+        value: supabase
+      - key: SUPABASE_BUCKET
+        value: photos
+      # Secrets: filled in on the Render dashboard (README steps 5-6).
+      - key: DATABASE_URL        # Supabase "Session pooler" address; the app turns postgresql:// into psycopg 3
+        sync: false
+      - key: SECRET_KEY          # at least 32 random characters, the app refuses to start with less
+        sync: false
+      - key: SUPABASE_URL        # https://<project-ref>.supabase.co
+        sync: false
+      - key: SUPABASE_SERVICE_KEY  # service_role key; keep it server-side only
+        sync: false

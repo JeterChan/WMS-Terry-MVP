@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}這裡不符合實際 - 批號追蹤 PoC{% endblock %}
+{% block content %}
+<h1>這裡不符合實際</h1>
+{% if sent %}<p class="success">已收到，謝謝。<a href="{{ screen }}">回到原畫面</a></p>{% endif %}
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<p>畫面：<code>{{ screen }}</code></p>
+<form method="post" action="/feedback" enctype="multipart/form-data">
+  <input type="hidden" name="screen" value="{{ screen }}">
+  <p><label>哪裡和現場不同？留一句話就好（1000 字以內）<br>
+    <textarea name="text" rows="4" maxlength="1000" required style="width:100%">{{ text }}</textarea></label></p>
+  <p><label>附一張照片（選填；10 MB 以內，JPEG、PNG、WebP、HEIC）<br>
+    <input type="file" name="photos" accept="image/jpeg,image/png,image/webp,image/heic"></label></p>
+  <p><button type="submit">送出回報</button> <a href="{{ screen }}">取消</a></p>
+</form>
+{% endblock %}

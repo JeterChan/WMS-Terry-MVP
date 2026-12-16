@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}退回 - 批號追蹤 PoC{% endblock %}
+{% block content %}
+<h1>退回</h1>
+<p>醫院使用後，從尚未退回的借出單建立退回單，在出貨內容清單上逐行填入用掉的件數；送出後沒用掉的回到公司倉庫的同一個出貨盤，用掉的記為消耗，並得到補貨清單。</p>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+<h2>尚未退回的借出單</h2>
+{% if open_loans %}
+<table>
+  <thead><tr><th>單據編號</th><th>公司倉庫</th><th>醫院倉庫</th><th>出貨盤編號</th><th>送出時間</th><th></th></tr></thead>
+  <tbody>
+    {% for d in open_loans %}
+    <tr>
+      <td><a href="/loans/{{ d.id }}">{{ d.number }}</a></td><td>{{ d.from_wh }}</td><td>{{ d.to_wh }}</td>
+      <td><a href="{{ d.tray_no | tray_url(d.to_wh) }}">{{ d.tray_no }}</a></td>
+      <td>{{ d.submitted_at | taipei if d.submitted_at else "" }}</td>
+      <td>
+        {% if d.id in draft_for %}
+        <a href="/returns/{{ draft_for[d.id].id }}">繼續退回單 {{ draft_for[d.id].number }}</a>
+        {% else %}
+        <form method="post" action="/returns"><input type="hidden" name="loan_id" value="{{ d.id }}"><button type="submit">建立退回單</button></form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>目前沒有尚未退回的借出單。</p>
+{% endif %}
+
+<h2>退回單草稿</h2>
+{% if drafts %}
+<table>
+  <thead><tr><th>單據編號</th><th>公司倉庫</th><th>醫院倉庫</th><th>出貨盤編號</th></tr></thead>
+  <tbody>
+    {% for d in drafts %}
+    <tr>
+      <td><a href="/returns/{{ d.id }}">{{ d.number }}</a></td><td>{{ d.to_wh }}</td><td>{{ d.from_wh }}</td><td>{{ d.tray_no }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>沒有進行中的退回單。</p>
+{% endif %}
+
+<h2>已送出的退回單</h2>
+{% set done = submitted | selectattr("status", "equalto", "submitted") | list %}
+{% if done %}
+<table>
+  <thead><tr><th>單據編號</th><th>公司倉庫</th><th>出貨盤編號</th><th>送出時間</th><th></th></tr></thead>
+  <tbody>
+    {% for d in done %}
+    <tr>
+      <td><a href="/returns/{{ d.id }}">{{ d.number }}</a></td><td>{{ d.to_wh }}</td>
+      <td><a href="{{ d.tray_no | tray_url(d.to_wh) }}">{{ d.tray_no }}</a></td>
+      <td>{{ d.submitted_at | taipei if d.submitted_at else "" }}</td>
+      <td><a href="/returns/{{ d.id }}/replenishment">補貨清單</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>尚無已送出的退回單。</p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}出貨盤 {{ tray_no }} - 批號追蹤 PoC{% endblock %}
+{% block content %}
+<h1>出貨盤 {{ tray_no }}</h1>
+<p>{{ code }}（只列這個出貨盤內的材料，不含散貨）</p>
+<p><a href="/trays">所有出貨盤</a>{% if kind == "company" %}　<a href="/warehouses/{{ code | urlencode }}">{{ code }} 庫存</a>{% endif %}</p>
+{% if rows %}
+<table>
+  <thead><tr><th>品項編碼</th><th>品項名稱</th><th>批號</th><th>製造日期</th><th>效期</th><th>數量</th></tr></thead>
+  <tbody>
+    {% for r in rows %}
+    <tr>
+      <td>{{ r.item_code }}</td><td>{{ r.item_name }}</td><td>{{ r.lot or "" }}</td>
+      <td>{{ r.mfg_date or "" }}</td><td>{{ r.exp_date or "" }}</td>
+      <td{% if r.qty < 0 %} class="error"{% endif %}>{{ r.qty }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>尚無內容。</p>
+{% endif %}
+{% endblock %}

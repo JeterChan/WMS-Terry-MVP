@@ -1,0 +1,22 @@
+{# Scanner box: the gun types the label and presses Enter, which submits; the page reloads focused again. #}
+<form method="post" action="{{ action }}" autocomplete="off">
+  <p>
+    <label>掃描條碼（或貼上括號格式）
+      <input name="raw" maxlength="200" size="50" autofocus required>
+    </label>
+    <button type="submit">加入</button>
+  </p>
+  {% if doc.kind == "loan" %}
+  <p>
+    <label>來源出貨盤（急件從同一公司倉庫的另一個出貨盤挪來時才填；不填則取自散貨）
+      <input name="source_tray" value="{{ source_tray }}" maxlength="50" size="20">
+    </label>
+  </p>
+  <script>
+    {# Enter after typing a source tray hands the keyboard back to the scan box, ready for the gun. #}
+    document.querySelector('input[name=source_tray]').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); document.querySelector('input[name=raw]').focus(); }
+    });
+  </script>
+  {% endif %}
+</form>
