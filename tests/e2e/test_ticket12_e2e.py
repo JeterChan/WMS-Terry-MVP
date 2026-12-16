@@ -319,3 +319,36 @@ def test_the_tray_percent_2f_claim_holds_on_a_real_uvicorn_server(page: Page, fr
         # the single-encoded cousin is a different tray number (A/b ?#): empty, not the same tray
         cousin = raw.get(f"/warehouses/{quote(CO, safe='')}/trays/A%2Fb%20%3F%23")
         assert cousin.status_code == 200 and "出貨盤 A/b ?#" in cousin.text and LOT not in cousin.text
+
+
+def test_a_reversed_consumption_leaves_the_replenishment_list_and_a_reversed_loan_leaves_nothing_to_return(page: Page, fresh_server):
+    base = fresh_server
+    login(page, base)
+    upload_master(page, base)
+    make_tray(page, base, "S-01", lots=("LOTA", "LOTB"))
+    open_loan(page, base, "S-01", CO, HOSP)
+    loan_opened(page, base)
+    submit_document(page)
+    create_return_for(page, base, "OUT-0001")
+    set_used(page, "LOTA", "1")
+    set_used(page, "LOTB", "1")
+    submit_document(page)
+    replenishment = page.url + "/replenishment"
+    page.goto(replenishment)
+    assert sorted(r[2] for r in table_rows(page)) == ["LOTA", "LOTB"]
+    look_up(page, "LOTB")
+    consumed = [i for i, r in enumerate(movement_rows(page)) if r[5].startswith("已使用")]
+    assert len(consumed) == 1
+    reverse_row(page, consumed[0])
+    page.goto(replenishment)
+    assert [r[2] for r in table_rows(page)] == ["LOTA"]
+    # a loan whose every movement was reversed cannot be returned: the return page has no lines
+    make_tray(page, base, "S-02", first_bind=False, lots=("LOTC",))
+    open_loan(page, base, "S-02", CO, HOSP)
+    loan_opened(page, base)
+    submit_document(page)
+    look_up(page, "LOTC")
+    loan_row = next(i for i, r in enumerate(movement_rows(page)) if r[1] == "OUT-0002")
+    reverse_row(page, loan_row)
+    create_return_for(page, base, "OUT-0002")
+    expect(page.locator("table tbody tr")).to_have_count(0)

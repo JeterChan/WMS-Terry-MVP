@@ -1,7 +1,7 @@
 # Test plan: ticket #12「批號追溯與換貨」 (spec #1)
 
-Independent verification of branch `feat/12-trace-exchange` (implementation commits 8e7c252 exchange, 156e698 lot trace and reversal, e0ec07e `trace_lot` re-export). U = Unit (service level on in-memory SQLite, HTTP via TestClient, race and migration tests on a migrated SQLite file), E = E2E (real uvicorn + migrated SQLite file + headless Chromium via Playwright, `pytest -m e2e`).
-"Existing" = implementer's tests (`tests/test_svc_trace.py`, `tests/test_web_lots.py`, `tests/test_svc_exchange.py`, `tests/test_web_exchange.py`, `tests/test_reverse_races.py`, `tests/e2e/test_ticket12_e2e.py` first three tests). "V" = `tests/verification/test_ticket12_unit.py` (147 cases). "E2E" = the five verification tests appended to `tests/e2e/test_ticket12_e2e.py`.
+Independent verification of branch `feat/12-trace-exchange` (implementation commits 8e7c252 exchange, 156e698 lot trace and reversal, e0ec07e `trace_lot` re-export; first verification a89ae15 found three defects, fixed in 4b2c9de and re-verified below). U = Unit (service level on in-memory SQLite, HTTP via TestClient, race and migration tests on a migrated SQLite file), E = E2E (real uvicorn + migrated SQLite file + headless Chromium via Playwright, `pytest -m e2e`).
+"Existing" = implementer's tests (`tests/test_svc_trace.py`, `tests/test_web_lots.py`, `tests/test_svc_exchange.py`, `tests/test_web_exchange.py`, `tests/test_reverse_races.py`, `tests/e2e/test_ticket12_e2e.py` first three tests). "V" = `tests/verification/test_ticket12_unit.py` (166 cases). "E2E" = the six verification tests appended to `tests/e2e/test_ticket12_e2e.py`.
 Nothing is written into the repository by the tests: databases live in pytest `tmp_path`, no xlsx, no `photos/`.
 Tests named `test_defect_*` assert what the spec asks for and FAIL while the defect is open (see section 8).
 
@@ -22,8 +22,8 @@ Tests named `test_defect_*` assert what the spec asks for and FAIL while the def
 | AC1 | Same lot under two items | two items, same lot: both listed with their names, reversing one leaves the other | U | exact | V |
 | AC1 | Exact match only | `ab12`, `AB12`, prefix, suffix, `%`, `_`, `A%`, full-width twin all miss; zero-width characters typed inside are dropped | U + E | 「找不到」 | V; E2E (upper-case lot misses) |
 | AC1 | Awkward lot texts: HTML, `%`, `/`, `#`, `?`, spaces, CJK, full-width, `&amp;`, quotes, backslash, 50 characters | 18 lots: found by encoded query, no raw `<script>`/`<img>`, reverse redirect returns to exactly `/lots?lot=<encoded>`, page still 200 | U + E | exact | V; E2E (`a/b#1?%2F x` in Chromium) |
-| AC1 | 400 for control characters, > 50, blank | NUL, 0x1f, 0x7f, 0x85, U+2028/2029, tab, ideographic space, zero-width only, 51 characters; message names 批號 | U | 400 + Chinese | Existing; V (10 + 2) |
-| AC1 | Empty parameter | `/lots?lot=` shows the form | U | 200 (observation 2) | V |
+| AC1 | 400 for control characters, > 50, blank, empty value | NUL, 0x1f, 0x7f, 0x85, U+2028/2029, tab, ideographic space, zero-width only, 51 characters; message names 批號 | U | 400 + Chinese | Existing; V (10 + 2) |
+| AC1 | Empty parameter | `/lots?lot=` is a 400 「請輸入批號」; no parameter at all is the 200 landing form (changed in 4b2c9de) | U | exact | V; Existing |
 | AC1 | Read-only | SQL spy: only `activity_log` is written while viewing; session not dirty; verb check (`POST/PUT/DELETE /lots` 405) | U | no other write | Existing; V |
 | AC1 | Big history | 1,500 movements of one lot render, one reverse form per row | U | 200 | V |
 | AC2 | `EXC-0001` onward, own series | inbound documents do not use the series; two company warehouses give EXC-0001, EXC-0002; ten concurrent form posts give EXC-0001..0010 | U | exact | Existing; V; V race |
@@ -53,9 +53,19 @@ Tests named `test_defect_*` assert what the spec asks for and FAIL while the def
 | Loans' prefill | prefill after reversals shows the company tray content | U | exact | V |
 | Shortfall (story 33) | a reversed return movement makes the lot a shortfall of the next loan | U | `[(J2, 1)]` | V |
 | Reconcile | PoC figure drops after reversing an inbound movement, matches again after reversing the reversal; tray ↔ loose reversal leaves every warehouse total unchanged | U | exact | V |
-| Returns | a return started after the loan's movements were reversed must not offer them | U | no lines | V `test_defect_a_return_started...` (FAILS, D1) |
-| Returns | a loan reversed and reversed back is delivered once, not twice | U | return lines equal the hospital tray | V `test_defect_a_loan_whose_movements...` (FAILS, D2) |
-| Replenishment list | a consumption that was reversed leaves the list | U | J2 not listed | V `test_defect_the_replenishment_list...` (FAILS, D3) |
+| Returns | a return started after the loan's movements were reversed must not offer them | U | no lines | V `test_defect_a_return_started...` (D1, fixed in 4b2c9de) |
+| Returns | a loan reversed and reversed back is delivered once, not twice | U | return lines equal the hospital tray | V `test_defect_a_loan_whose_movements...` (D2, fixed) |
+| Replenishment list | a consumption that was reversed leaves the list | U | J2 not listed | V `test_defect_the_replenishment_list...` (D3, fixed) |
+| Partial reversal of a loan | tray of J1, J2, J3 loaned, only J2's movement reversed: return lines J1, J3; used 1 of J1 and submit leaves the hospital tray empty (not negative), J2 and J3 in the company tray | U | exact | V |
+| Partial reversal inside one lot | prefill J1 and one borrowed J1 in one loan, the borrowed movement reversed: return line J1 x1 | U | exact | V |
+| Partial reversal of consumption | three lots consumed, J2's movement reversed: list = J1, J3 and the J2 piece is back at the hospital; reversing the reversal lists it again, never twice | U + E | exact | V; E2E (replenishment page in Chromium) |
+| Property | 8 seeded runs: random loan-movement reversals, random used counts, random reversals of the return's own movements: the replenishment list per lot equals the net 已使用 stock | U | equal | V |
+| Fully reversed loan | return has no lines and cannot be submitted (EmptyDocument); in Chromium the return page lists nothing | U + E | exact | V; E2E |
+| Reader audit | after nine random reversals over inbound, baseline, loan, return, exchange: `warehouse_item_totals`, `sums` of six warehouses, `trays`, `content` and the trace all equal a plain replay of the rows; shortfall and open-loan list after reversing a whole loan and return | U | equal | V |
+| Race: reversal vs return submit | six requests (3 submits + 3 reversals of the loan movement), 4 runs: only 303/409, ledger sums to 0, no movement reversed twice, the return writes 0 or 2 movements (all or nothing) | U | exact | V |
+| Race: reversal vs replenishment page / second reversal | 3 runs: one 303, two 409, three 200 pages, list empty at the end | U | exact | V |
+| Race: reversal vs return creation | return lines are either the stale snapshot or empty, hospital tray 2 or 0, ledger valid | U | exact | V |
+| Stale drafts | see observation 5 and 11 | U | current behaviour | V |
 | Draft return made before a reversal | still submittable; ledger equals its rows (hospital -1) | U | observation 5 | V |
 | Export | `reverses_id` column present, reversal row points at the original | U | exact | V |
 
@@ -112,6 +122,8 @@ Tests named `test_defect_*` assert what the spec asks for and FAIL while the def
 | ticket 04 | previously skipped reverse test (`test_a_correction_is_a_new_reversing_movement_if_a_reverse_operation_exists`) now runs | Correct; it is the story 52 test it was written to become, and it passes. |
 | ticket 02 | `test_anonymous_any_nav_target_redirects_to_login` XPASS | That xfail said nav targets of later tickets 404 for anonymous visitors; with `/lots` and `/exchange` live, every nav target redirects. The xfail is non-strict, so the XPASS is harmless and correct; the marker can be removed. |
 
+Edit made after verification (4b2c9de): `test_an_empty_lot_parameter_is_just_the_search_form` (mine) was rewritten to `test_an_empty_lot_parameter_is_a_400_...`; it now asserts `/lots?lot=` is 400 with a Chinese 批號 message and `/lots` without the parameter is the 200 form. Judgement: faithful to the requested rule (an empty value is an input error like blank text, the landing page is still reachable) and nothing was weakened; the implementer also added `""` to its own malformed-lot parametrisation. The `xfail` marker on `test_anonymous_any_nav_target_redirects_to_login` was removed, which is right: it passes (it XPASSed in the first run).
+
 ## 7. Notes
 
 - Browser E2E needs `uv run playwright install chromium`; `fresh_server` gives an empty database per test.
@@ -119,23 +131,20 @@ Tests named `test_defect_*` assert what the spec asks for and FAIL while the def
 
 ## 8. Defects and observations
 
-Defects (tests fail until fixed):
+Defects D1-D3 (found in a89ae15, fixed in 4b2c9de, tests now pass): `returns._shipped` ignored reversals (a reversed loan still offered its lines; a reversed-back loan doubled them) and `returns.replenishment_list` never netted a reversed consumption. The fix nets movements into against out of the hospital tray (and into against out of 已使用) over the document's movements and drops non-positive lines. Re-audit of the other readers of `movements` (grep over app/): the only `by_document` readers are those two; `reconcile`, `inventory.content/tray_content/trays/lot_qty`, `loans.shortfall` (document lines minus ledger tray content), `open_loans` (documents only), the trace and the export read sums or raw rows and need no change; the probes in section 2 confirm it.
 
-1. D1 `returns._shipped` (app/services/returns.py) sums every movement of the loan document that arrives at the hospital tray and ignores reversals. After a loan's movements are reversed, `start_return` still lists them as delivered. Medium.
-2. D2 same function: reversing a loan movement and then reversing that reversal puts two arriving movements in the loan document; the return line shows twice the quantity. Medium.
-3. D3 `returns.replenishment_list` counts `to_wh == 已使用` movements of the return and never nets reversals (a reversal of a consumption leaves 已使用 → hospital with the same document id). A consumption that was reversed is still on the list to re-order. Medium.
+No open defects. Observations (asserted as current behaviour, not failures):
 
-Observations (asserted as current behaviour, not failures):
-
-1. A reversal carries the original's document id, so the trace shows it under the corrected document and every reader of `movements.by_document` (return prefill, replenishment list) sees it too; this is the root of D1-D3. Readers that sum by document must net opposite directions.
-2. `/lots?lot=` (empty) shows the empty form with 200; only blank-but-not-empty text (`%20`, tab) gets the 400.
+1. A reversal carries the original's document id, so the trace shows it under the corrected document. Any new reader that sums a document's movements must net opposite directions (the root cause of D1-D3).
+2. `/lots` without the parameter is the landing form, `/lots?lot=` is a 400 (since 4b2c9de).
 3. An exchange does not check that the piece is loose stock; a piece held only in a tray leaves loose stock at -1 and the tray keeps its piece. Allowed by "negative sums are not blocked".
 4. An exchange has no expiry check (story 24 says "can") and no other-company-warehouse check (the loan has WrongSourceWarehouse).
-5. A draft return created before a reversal keeps its old lines; submitting it drives the hospital tray to -1 (ledger still equals its rows).
-6. Lot search is exact: a full-width `ＡＢＣ１` typed through a Chinese IME does not match scanned `ABC1`, unlike tray numbers which are NFKC-normalised.
-7. Movements without a lot (a scan without AI 10) cannot be found on the lot page, so they cannot be reversed from the UI.
-8. The lot page loads each movement's document and operator by lazy loading from the template; 1,500 movements of one lot still render without an error.
-9. Migration 0004 fails on a database that already holds a duplicate reversal; none can exist before this ticket (nothing wrote `reverses_id`).
-10. The nav 「批號查詢」 and 「換貨」 are live; before this ticket they were dead links.
+5. Stale draft return (judged medium-low, not a defect against the acceptance criteria): a draft return made before the loan's movements were reversed keeps its old lines. A loan takes one return only, so the draft cannot be recreated (「此借出單已建立退回單」), and submitting it is accepted and drives the hospital tray to -1 per line. The books stay a valid ledger, the lot page shows it and the submit's movements can themselves be reversed (tested), so it is recoverable. It needs a rare order of events (correct a loan after the return was opened) and the warehouse staff would see the negative on the tray page; a guard in `submit_return` (compare lines with `_shipped`) or a way to discard a draft return would close it.
+6. The same snapshot effect for a draft loan: reversing a baseline movement after the loan draft was created lets the loan ship a piece the company tray no longer has (company tray -1).
+7. Lot search is exact and case-sensitive. Full-width `ＡＢＣ１` does not match `ABC1`, unlike tray numbers which are NFKC-normalised.
+8. Movements without a lot (a scan without AI 10) cannot be found on the lot page, so they cannot be reversed from the UI.
+9. The lot page loads each movement's document and operator by lazy loading from the template; 1,500 movements of one lot render without an error.
+10. Migration 0004 fails on a database that already holds a duplicate reversal; none can exist before this ticket and the failure deletes nothing.
+11. Any logged-in user may reverse any movement; the reversal records the reverser, the original keeps its operator.
 
-Questions for the warehouse staff: should a reversal of a loan or return also change the return page and the replenishment list (see D1-D3)? Is it useful to reverse a whole document at once rather than line by line (a loan of 40 lots is 40 clicks)? Should an exchange be refused, or warn, when the piece is not loose stock or has more than a year left? Do the staff type lots with a Chinese IME (full-width)? Who corrects a movement whose lot was never scanned?
+Questions for the warehouse staff: should a stale draft return or loan be refused or refreshed after a correction, and how should a clerk throw a draft return away? Is a whole-document reverse needed (a loan of 40 lots is 40 clicks)? Should an exchange warn when the piece is not loose stock or has more than a year left? Do the staff type lots with a Chinese IME (full-width)? Who corrects a movement whose lot was never scanned?

@@ -1669,3 +1669,289 @@ def test_a_second_user_can_see_both_the_movement_and_its_reversal_in_one_trace(
         )
         == 2
     )
+
+
+# =========================================================== re-verification after 4b2c9de: partial reversals
+
+
+@pytest.fixture
+def shipped3(repos, user, bound_item, scan):
+    """Tray S1 = J1, J2, J3 (one piece each), loaned to 林口長庚 (three loan movements)."""
+    put_in_tray(repos, user, scan, ["J1", "J2", "J3"], tray_no="S1")
+    loan = loans.start_loan(repos, CO1, H1, "S1", user)
+    loans.submit_loan(repos, loan, user)
+    return loan
+
+
+def loan_move(repos, loan, lot):
+    return next(m for m in all_rows(repos) if m.document_id == loan.id and m.lot == lot)
+
+
+def ret_lines(ret):
+    return sorted((ln.lot, ln.qty) for ln in ret.lines)
+
+
+def test_reversing_one_of_several_loan_lines_leaves_the_others_on_the_return(repos, user, shipped3):
+    inventory.reverse(repos, loan_move(repos, shipped3, "J2").id, user)
+    assert tray_of(repos, H1, "S1") == {("A1", "J1"): 1, ("A1", "J3"): 1}
+    ret = returns.start_return(repos, shipped3.id, user)
+    assert ret_lines(ret) == [("J1", 1), ("J3", 1)]  # what is really at the hospital
+    returns.set_used(repos, next(ln for ln in ret.lines if ln.lot == "J1"), 1)
+    returns.submit_return(repos, ret, user)
+    assert tray_of(repos, H1, "S1") == {}  # the hospital tray is empty, not negative
+    assert tray_of(repos, CO1, "S1") == {("A1", "J2"): 1, ("A1", "J3"): 1}
+    assert [(lot, q) for _, _, lot, q in returns.replenishment_list(repos, ret)] == [("J1", 1)]
+    assert current(inventory.trace_lot(repos, "J2")) == replay(repos, "J2")
+
+
+def test_reversing_one_of_two_movements_of_the_same_lot_in_a_loan_keeps_the_other_quantity(repos, user, bound_item, scan):
+    put_in_tray(repos, user, scan, ["J1"], tray_no="S1")
+    put_in_tray(repos, user, scan, ["J1"], tray_no="S2")
+    loan = loans.start_loan(repos, CO1, H1, "S1", user)
+    loans.add_loan_scan(repos, loan, scan("J1"))  # confirms the prefilled piece
+    loans.add_loan_scan(repos, loan, scan("J1"), source_tray="S2")  # a borrowed piece
+    loans.submit_loan(repos, loan, user)
+    assert tray_of(repos, H1, "S1") == {("A1", "J1"): 2}
+    borrowed = next(m for m in all_rows(repos) if m.document_id == loan.id and m.from_tray == "S2")
+    inventory.reverse(repos, borrowed.id, user)
+    ret = returns.start_return(repos, loan.id, user)
+    assert ret_lines(ret) == [("J1", 1)]
+    returns.submit_return(repos, ret, user)
+    assert tray_of(repos, H1, "S1") == {} and tray_of(repos, CO1, "S1") == {("A1", "J1"): 1}
+
+
+def test_reversing_a_loan_movement_after_the_return_started_but_for_another_lot_does_not_change_other_lines(repos, user, shipped3):
+    ret = returns.start_return(repos, shipped3.id, user)
+    assert ret_lines(ret) == [("J1", 1), ("J2", 1), ("J3", 1)]
+    inventory.reverse(repos, loan_move(repos, shipped3, "J3").id, user)
+    assert ret_lines(ret) == [("J1", 1), ("J2", 1), ("J3", 1)]  # a draft is a snapshot (see the stale-draft tests)
+
+
+def test_reversing_one_of_several_consumption_lines_removes_only_that_lot_from_the_replenishment_list(repos, user, shipped3):
+    ret = returns.start_return(repos, shipped3.id, user)
+    for line in ret.lines:
+        returns.set_used(repos, line, 1)
+    returns.submit_return(repos, ret, user)
+    assert [(lot, q) for _, _, lot, q in returns.replenishment_list(repos, ret)] == [("J1", 1), ("J2", 1), ("J3", 1)]
+    inventory.reverse(repos, next(m for m in all_rows(repos) if m.document_id == ret.id and m.lot == "J2").id, user)
+    assert [(lot, q) for _, _, lot, q in returns.replenishment_list(repos, ret)] == [("J1", 1), ("J3", 1)]
+    assert tray_of(repos, H1, "S1") == {("A1", "J2"): 1}  # the unconsumed piece is back at the hospital
+
+
+def test_a_reversal_of_a_consumption_that_is_reversed_back_is_listed_again_and_never_twice(repos, user, shipped):
+    ret = returns.start_return(repos, shipped.id, user)
+    for line in ret.lines:
+        returns.set_used(repos, line, 1)
+    returns.submit_return(repos, ret, user)
+    used = next(m for m in all_rows(repos) if m.document_id == ret.id and m.lot == "J2")
+    r1 = inventory.reverse(repos, used.id, user)
+    assert [lot for _, _, lot, _ in returns.replenishment_list(repos, ret)] == ["J1"]
+    inventory.reverse(repos, r1.id, user)
+    assert sorted((lot, q) for _, _, lot, q in returns.replenishment_list(repos, ret)) == [("J1", 1), ("J2", 1)]
+
+
+def test_the_replenishment_list_equals_what_the_ledger_holds_in_used_for_every_reversal_pattern(repos, user, bound_item, scan):
+    """Property: after any set of reversals of the return's own movements, the list per lot equals the net 已使用 stock."""
+    checked = 0
+    for seed in range(8):
+        rng = random.Random(seed)
+        tray = f"P{seed}"
+        lots = [f"P{seed}L{i}" for i in range(4)]
+        put_in_tray(repos, user, scan, [lot for lot in lots for _ in range(2)], tray_no=tray)
+        loan = loans.start_loan(repos, CO1, H1, tray, user)
+        loans.submit_loan(repos, loan, user)
+        for m in [m for m in all_rows(repos) if m.document_id == loan.id]:
+            if rng.random() < 0.3:
+                inventory.reverse(repos, m.id, user)
+        ret = returns.start_return(repos, loan.id, user)
+        for line in ret.lines:
+            returns.set_used(repos, line, rng.randint(0, line.qty))
+        returns.submit_return(repos, ret, user) if ret.lines else None
+        if not ret.lines:
+            continue
+        for m in [m for m in all_rows(repos) if m.document_id == ret.id]:
+            if rng.random() < 0.4:
+                inventory.reverse(repos, m.id, user)
+        listed = {lot: q for _, _, lot, q in returns.replenishment_list(repos, ret)}
+        in_used = {b.lot: b.qty for b in repos.movements.sums(warehouse=USED) if b.lot in lots}
+        assert listed == {k: v for k, v in in_used.items() if v > 0}, seed
+        checked += 1
+    assert checked >= 5
+
+
+def test_a_loan_with_every_line_reversed_cannot_be_returned_at_all(repos, user, shipped):
+    for m in [m for m in all_rows(repos) if m.document_id == shipped.id]:
+        inventory.reverse(repos, m.id, user)
+    ret = returns.start_return(repos, shipped.id, user)
+    assert ret.lines == []
+    with pytest.raises(EmptyDocument):
+        returns.submit_return(repos, ret, user)
+
+
+# ----------------------------------------------------------------- stale drafts (judged in the plan)
+
+
+def test_a_draft_return_made_before_the_loan_was_reversed_is_stale_and_cannot_be_replaced(repos, user, shipped):
+    """Observation (medium-low): the draft keeps old lines, a loan takes one return only, so it cannot be redone."""
+    ret = returns.start_return(repos, shipped.id, user)
+    for m in [m for m in all_rows(repos) if m.document_id == shipped.id]:
+        inventory.reverse(repos, m.id, user)
+    with pytest.raises(Exception) as e:
+        returns.start_return(repos, shipped.id, user)
+    assert "已建立退回單" in str(e.value)
+    assert ret_lines(ret) == [("J1", 1), ("J2", 1)]  # the old snapshot
+    returns.submit_return(repos, ret, user)  # accepted, and the books go wrong in the open: negative at the hospital
+    assert tray_of(repos, H1, "S1") == {("A1", "J1"): -1, ("A1", "J2"): -1}
+    assert current(inventory.trace_lot(repos, "J1")) == replay(repos, "J1")  # still visible, still reversible
+    for m in [m for m in all_rows(repos) if m.document_id == ret.id]:
+        inventory.reverse(repos, m.id, user)
+    assert tray_of(repos, H1, "S1") == {}
+
+
+def test_a_draft_loan_made_before_a_baseline_reversal_ships_a_piece_the_tray_no_longer_has(repos, user, bound_item, scan):
+    """Observation: a draft loan is a snapshot of the tray too; the company tray goes negative, nothing is refused."""
+    put_in_tray(repos, user, scan, ["J1", "J2"], tray_no="S1")
+    loan = loans.start_loan(repos, CO1, H1, "S1", user)
+    base = next(m for m in all_rows(repos) if m.lot == "J2")
+    inventory.reverse(repos, base.id, user)
+    loans.submit_loan(repos, loan, user)
+    assert tray_of(repos, CO1, "S1") == {("A1", "J2"): -1}
+    assert tray_of(repos, H1, "S1") == {("A1", "J1"): 1, ("A1", "J2"): 1}
+
+
+# ----------------------------------------------------------------- readers: independent re-audit
+
+
+def test_every_reader_of_movements_agrees_with_the_replay_after_arbitrary_reversals(repos, user, two_items, scan):
+    """sums, trays, warehouse_item_totals, content, tray_content and the trace all equal a plain replay."""
+    rng = random.Random(7)
+    inbound(repos, user, scan, ["Z1", "Z1", "Z2"])
+    inbound(repos, user, scan, ["Z1"], gtin=GTIN_B)
+    put_in_tray(repos, user, scan, ["Z1", "Z2"], tray_no="T1")
+    put_in_tray(repos, user, scan, ["Z1"], tray_no="T2", company=CO2)
+    loan = loans.start_loan(repos, CO1, H1, "T1", user)
+    loans.submit_loan(repos, loan, user)
+    ret = returns.start_return(repos, loan.id, user)
+    returns.set_used(repos, ret.lines[0], 1)
+    returns.submit_return(repos, ret, user)
+    exchange(repos, user, scan, ["Z1"])
+    for m in rng.sample(all_rows(repos), 9):
+        inventory.reverse(repos, m.id, user)
+    ref = replay(repos)  # {(item, wh, tray): qty}
+    by_wh_item = {}
+    for (item, wh, _tray), q in ref.items():
+        by_wh_item[(wh, item)] = by_wh_item.get((wh, item), 0) + q
+    totals = {(t.warehouse, t.item_code): t.qty for t in repos.movements.warehouse_item_totals([CO1, CO2, H1])}
+    assert totals == {k: v for k, v in by_wh_item.items() if k[0] in (CO1, CO2, H1) and v}
+    tray_ref = {}
+    for (item, wh, tray), q in ref.items():
+        if tray is not None:
+            tray_ref[(wh, tray)] = tray_ref.get((wh, tray), 0) + q
+    # `trays` nets per lot first and then sums, so compare only where every lot is non-negative
+    for t in repos.movements.trays():
+        assert t.qty == tray_ref[(t.warehouse, t.tray_no)] or any(q < 0 for (_, w, tr), q in ref.items() if (w, tr) == (t.warehouse, t.tray_no))
+    for wh in (CO1, CO2, H1, SUP1, USED, OPENING):
+        got = {}
+        for b in repos.movements.sums(warehouse=wh):
+            got[(b.item_code, b.lot)] = got.get((b.item_code, b.lot), 0) + b.qty
+        want = {}
+        for m in all_rows(repos):
+            for key, sign, w in (((m.item_code, m.lot), -1, m.from_wh), ((m.item_code, m.lot), 1, m.to_wh)):
+                if w == wh:
+                    want[key] = want.get(key, 0) + sign * m.qty
+        assert got == {k: v for k, v in want.items() if v}, wh
+    for lot in ("Z1", "Z2"):
+        assert current(inventory.trace_lot(repos, lot)) == replay(repos, lot)
+
+
+def test_shortfall_and_open_loans_after_reversing_a_whole_loan_and_its_return(repos, user, shipped):
+    ret = returns.start_return(repos, shipped.id, user)
+    returns.set_used(repos, ret.lines[0], 1)
+    returns.submit_return(repos, ret, user)
+    assert [d.number for d in loans.open_loans(repos)] == []
+    for m in [m for m in all_rows(repos) if m.document_id in (shipped.id, ret.id)]:
+        inventory.reverse(repos, m.id, user)
+    assert [d.number for d in loans.open_loans(repos)] == []  # the loan still has its submitted return document
+    assert loans.shortfall(repos, CO1, "S1") == []
+    assert tray_of(repos, CO1, "S1") == {("A1", "J1"): 1, ("A1", "J2"): 1}
+
+
+# ----------------------------------------------------------------- race: reversal vs return
+
+
+def loan_and_draft_return(filedb):
+    with filedb.maker() as s:
+        repos = Repositories(s)
+        user = s.get(User, filedb.user_id)
+        loan = loans.start_loan(repos, COMPANY, "林口長庚", "S1", user)
+        loans.submit_loan(repos, loan, user)
+        ret = returns.start_return(repos, loan.id, user)
+        returns.set_used(repos, ret.lines[0], 1)
+        loan_mid = next(m.id for m in repos.movements.by_document(loan.id))
+        return loan.id, ret.id, loan_mid
+
+
+def ledger_ok(filedb):
+    with filedb.maker() as s:
+        rows = list(s.scalars(select(Movement)))
+        targets = [m.reverses_id for m in rows if m.reverses_id]
+        assert len(targets) == len(set(targets))
+        net = {}
+        for m in rows:
+            net[(m.from_wh, m.from_tray)] = net.get((m.from_wh, m.from_tray), 0) - m.qty
+            net[(m.to_wh, m.to_tray)] = net.get((m.to_wh, m.to_tray), 0) + m.qty
+        assert sum(net.values()) == 0
+        return rows
+
+
+@pytest.mark.parametrize("attempt", range(4))
+def test_a_loan_reversal_racing_the_return_submit_never_500s_and_the_books_stay_a_valid_ledger(filedb, attempt):
+    loan_id, ret_id, loan_mid = loan_and_draft_return(filedb)
+    codes = posts(filedb, [("POST", f"/returns/{ret_id}/submit", {}), ("POST", f"/movements/{loan_mid}/reverse", {})] * 3)
+    clean(codes)
+    assert sorted(codes).count(303) >= 2 and set(codes) <= {303, 409}, codes
+    rows = ledger_ok(filedb)
+    assert len([m for m in rows if m.document_id == ret_id]) in (0, 2)  # the return is all or nothing
+    with filedb.maker() as s:
+        assert Repositories(s).documents.get(ret_id).status in ("draft", "submitted")
+
+
+@pytest.mark.parametrize("attempt", range(3))
+def test_a_consumption_reversal_racing_the_replenishment_list_and_a_second_reversal(filedb, attempt):
+    loan_id, ret_id, loan_mid = loan_and_draft_return(filedb)
+    with filedb.maker() as s:
+        repos = Repositories(s)
+        user = s.get(User, filedb.user_id)
+        returns.submit_return(repos, repos.documents.get(ret_id), user)
+        used_mid = next(m.id for m in repos.movements.by_document(ret_id) if m.to_wh == "已使用")
+    codes = posts(
+        filedb,
+        [("POST", f"/movements/{used_mid}/reverse", {}), ("GET", f"/returns/{ret_id}/replenishment", None)] * 3,
+    )
+    clean(codes)
+    assert sorted(codes) == [200] * 3 + [303] + [409] * 2, codes
+    ledger_ok(filedb)
+    with filedb.maker() as s:
+        repos = Repositories(s)
+        assert returns.replenishment_list(repos, repos.documents.get(ret_id)) == []
+
+
+def test_a_reversal_racing_the_creation_of_the_return(filedb):
+    with filedb.maker() as s:
+        repos = Repositories(s)
+        user = s.get(User, filedb.user_id)
+        loan = loans.start_loan(repos, COMPANY, "林口長庚", "S1", user)
+        loans.submit_loan(repos, loan, user)
+        loan_id, loan_mid = loan.id, next(m.id for m in repos.movements.by_document(loan.id))
+    codes = posts(filedb, [("POST", "/returns", {"loan_id": str(loan_id)}), ("POST", f"/movements/{loan_mid}/reverse", {})] * 3)
+    clean(codes)
+    ledger_ok(filedb)
+    with filedb.maker() as s:
+        repos = Repositories(s)
+        doc = repos.documents.return_for(loan_id)
+        assert doc is not None
+        lines = [(ln.lot, ln.qty) for ln in doc.lines]
+        hospital = {b.lot: b.qty for b in inventory.tray_content(repos, "林口長庚", "S1")}
+        # either the return was made before the reversal (stale snapshot, observation) or after (nothing offered)
+        assert lines in ([("L1", 2)], [])
+        assert hospital in ({"L1": 2}, {})
