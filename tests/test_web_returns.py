@@ -148,3 +148,13 @@ def test_a_tray_name_in_the_page_is_escaped_and_linked_by_tray_url(logged_in_cli
     post(logged_in_client, f"{path}/submit")
     page = logged_in_client.get(f"/returns/{doc_id(open_return(logged_in_client, doc_id(path)))}").text
     assert "<b>" not in page and "&lt;b&gt;" in page
+
+
+def test_discarding_a_return_draft_frees_the_loan_for_a_new_one(logged_in_client, repos, shipped):
+    path = open_return(logged_in_client, shipped)
+
+    r = post(logged_in_client, f"{path}/discard")
+
+    assert r.status_code == 303 and r.headers["location"] == "/returns"
+    assert "已丟棄" in logged_in_client.get(path).text
+    assert open_return(logged_in_client, shipped) != path

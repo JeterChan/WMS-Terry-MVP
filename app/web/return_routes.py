@@ -43,6 +43,7 @@ def _detail_page(request: Request, repos: Repositories, user: User, doc: Documen
             "loan": loan,
             "loan_photos": photos.photo_views(repos, store, loan),
             "return_photos": photos.photo_views(repos, store, doc),
+            "hx": "HX-Request" in request.headers,  # the used counts save in place
             "error": error,
         },
         status_code=status_code,
@@ -118,6 +119,22 @@ def physical_check(
     except HANDLED as e:
         return _detail_page(request, repos, user, doc, status_code=status_of(e), error=str(e))
     return RedirectResponse(f"/returns/{doc.id}", status_code=303)
+
+
+@router.post("/returns/{doc_id}/discard")
+def discard(
+    request: Request,
+    doc_id: DocId,
+    user: User = Depends(current_user),
+    session: Session = Depends(get_session),
+):
+    repos = Repositories(session)
+    doc = returns.get_return(repos, doc_id)
+    try:
+        returns.discard_draft(repos, doc)
+    except HANDLED as e:
+        return _detail_page(request, repos, user, doc, status_code=status_of(e), error=str(e))
+    return RedirectResponse("/returns", status_code=303)
 
 
 @router.post("/returns/{doc_id}/submit")

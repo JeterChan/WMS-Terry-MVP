@@ -15,6 +15,7 @@ from pathlib import Path
 import httpx
 import pytest
 from playwright.sync_api import Page, expect
+from test_ticket06_e2e import page_update
 
 pytestmark = pytest.mark.e2e
 
@@ -149,7 +150,7 @@ def scan(page: Page, text: str):
     """Emulate the gun: type into whatever has focus (no click, no fill), then Enter."""
     expect(scan_box(page)).to_be_focused()
     page.keyboard.type(text)
-    with page.expect_navigation():
+    with page_update(page):
         page.keyboard.press("Enter")
 
 
@@ -159,7 +160,7 @@ def bind_via_panel(page: Page, label: str, search: str, item_code: str):
     expect(page.get_by_role("heading", name="新的條碼：請綁定品項")).to_be_visible()
     page.locator("input[name=q]").fill(search)
     page.get_by_role("button", name="搜尋", exact=True).click()
-    with page.expect_navigation():
+    with page_update(page):
         page.locator("table tbody tr", has_text=item_code).get_by_role(
             "button", name="綁定並加入"
         ).click()
@@ -209,7 +210,7 @@ def open_new_baseline(
 
 
 def submit_document(page: Page):
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="送出", exact=True).click()
     expect(page.get_by_text("已送出，不能再修改。")).to_be_visible()
 
@@ -301,7 +302,7 @@ def test_full_baseline_journey_with_a_scanner_gun(page: Page, fresh_server):
     expect(page.locator(".error")).to_contain_text("請填寫原因")
     assert line_rows(page).count() == 6
     page.locator("input[name=reason]").fill("新品尚未建檔")
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="以未建檔品項登錄").click()
     assert line_rows(page).count() == 7
     cells = line_cells(page, 6)
@@ -321,12 +322,12 @@ def test_full_baseline_journey_with_a_scanner_gun(page: Page, fresh_server):
         assert line_qtys(page)[0] == "1", bad
         first = line_rows(page).nth(0)
     first.locator("input[name=qty]").fill("4")
-    with page.expect_navigation():
+    with page_update(page):
         first.get_by_role("button", name="改數量").click()
     assert line_qtys(page)[0] == "4"
 
     # --- delete the LOTC row
-    with page.expect_navigation():
+    with page_update(page):
         page.locator("table tbody tr", has_text="LOTC").get_by_role(
             "button", name="刪除"
         ).click()
@@ -531,7 +532,7 @@ def test_html_in_the_tray_number_lots_and_reasons_is_inert_in_a_real_browser(
     page.get_by_role("button", name="開立期初單").click()
     scan(page, f"(01){GTIN}(10){payload}")  # unlisted: echoed into hidden inputs
     page.locator("input[name=reason]").fill(payload)
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="以未建檔品項登錄").click()
     submit_document(page)
     for url in ("/baseline", "/trays", "/warehouses/冠亞暫存倉"):
@@ -602,7 +603,7 @@ def test_every_hand_typed_tray_number_can_be_opened_from_the_listing_in_a_real_b
     expect(page).to_have_url(re.compile(re.escape(base) + r"/baseline/\d+$"))
     scan(page, f"(01){GTIN}(10)ONLY")
     page.locator("input[name=reason]").fill("新品")
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="以未建檔品項登錄").click()
     submit_document(page)
     # from the finished document
@@ -707,7 +708,7 @@ def test_a_tray_number_is_stored_in_its_canonical_form_and_opens_in_a_real_brows
     expect(page.get_by_text(f"出貨盤 {canonical}", exact=False).first).to_be_visible()
     scan(page, f"(01){GTIN}(10)ONLY")
     page.locator("input[name=reason]").fill("新品")
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="以未建檔品項登錄").click()
     submit_document(page)
     page.get_by_role("link", name=f"查看出貨盤 {canonical} 內容").click()
@@ -722,7 +723,7 @@ def test_a_tray_number_is_stored_in_its_canonical_form_and_opens_in_a_real_brows
     open_new_baseline(page, base, canonical)
     scan(page, f"(01){GTIN}(10)ONLY")
     page.locator("input[name=reason]").fill("新品")
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="以未建檔品項登錄").click()
     submit_document(page)
     page.goto(base + "/trays")
@@ -737,7 +738,7 @@ def test_the_direct_tray_urls_work_on_a_real_server(page: Page, fresh_server):
         open_new_baseline(page, base, tray_no, nav_first=False)
         scan(page, f"(01){GTIN}(10){lot}")
         page.locator("input[name=reason]").fill("新品")
-        with page.expect_navigation():
+        with page_update(page):
             page.get_by_role("button", name="以未建檔品項登錄").click()
         submit_document(page)
     wh = "%E5%86%A0%E4%BA%9E%E6%9A%AB%E5%AD%98%E5%80%89"

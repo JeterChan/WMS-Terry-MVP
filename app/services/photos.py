@@ -74,7 +74,7 @@ def attach_photos(
     """
     _require_photo_document(doc)
     if doc.status != "draft":
-        raise AlreadySubmitted("單據已送出，不能再上傳照片")
+        raise AlreadySubmitted("草稿已丟棄，不能再上傳照片" if doc.status == "discarded" else "單據已送出，不能再上傳照片")
     if not files:
         raise InvalidInput("請選擇要上傳的照片")
     doc_id, user_id = doc.id, user.id

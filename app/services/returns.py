@@ -12,6 +12,7 @@ from app.services.errors import (
     NotSubmitted,
     ReasonRequired,
     ReturnExists,
+    StaleDraft,
 )
 from app.services.inventory import MoveSpec
 from app.services.reasons import clean_reason
@@ -22,6 +23,7 @@ __all__ = [
     "start_return",
     "set_used",
     "flag_physical_check",
+    "discard_draft",
     "submit_return",
     "replenishment_list",
     "get_return",
@@ -35,7 +37,7 @@ __all__ = [
 
 def _require_draft(doc: Document) -> None:
     if doc.status != "draft":
-        raise AlreadySubmitted("單據已送出，不能再修改")
+        raise AlreadySubmitted.of(doc)
 
 
 def _require_return(doc: Document) -> None:
@@ -158,6 +160,25 @@ def flag_physical_check(repos: Repositories, doc: Document, reason: str | None) 
     repos.commit()
 
 
+def discard_draft(repos: Repositories, doc: Document) -> None:
+    """「丟棄草稿」: the document stays (numbers are never reused) but takes no more writes."""
+    _require_return(doc)
+    _require_draft(doc)
+    documents.lock_draft(repos, doc)
+    doc.status = "discarded"
+    repos.commit()
+
+
+def _refuse_if_stale(repos: Repositories, doc: Document) -> None:
+    """The draft's lines must still be what the loan delivered (a correction may have changed it)."""
+    drafted: dict[tuple, int] = {}
+    for line in doc.lines:
+        key = (line.item_code, line.lot, line.mfg_date, line.exp_date)
+        drafted[key] = drafted.get(key, 0) + line.qty
+    if drafted != _shipped(repos, loan_of(repos, doc)):
+        raise StaleDraft("借出單的內容在開單後有更正，請丟棄草稿後重新建立退回單")
+
+
 def submit_return(repos: Repositories, doc: Document, user: User) -> None:
     """Lock the return; per line the unused pieces go back to the company warehouse's tray, the used ones to 已使用."""
     _require_return(doc)
@@ -167,9 +188,10 @@ def submit_return(repos: Repositories, doc: Document, user: User) -> None:
         documents.lock_draft(repos, doc)
         if not doc.lines:
             raise EmptyDocument("單據沒有任何行，不能送出")
+        _refuse_if_stale(repos, doc)
         if not repos.documents.mark_submitted(doc, utcnow()):
             raise AlreadySubmitted("單據已送出")
-    except (AlreadySubmitted, EmptyDocument):
+    except (AlreadySubmitted, EmptyDocument, StaleDraft):
         repos.rollback()
         raise
     specs = []

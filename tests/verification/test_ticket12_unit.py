@@ -899,16 +899,17 @@ def test_defect_the_replenishment_list_drops_a_consumption_that_was_reversed(
     ) == [("J1", 1)], "J2 was not consumed after all"
 
 
-def test_a_draft_return_made_before_a_reversal_keeps_its_old_lines_and_the_ledger_goes_negative_not_wrong(
+def test_a_draft_return_made_before_a_reversal_is_refused_and_moves_nothing(
     repos, user, shipped
 ):
-    """Observation: nothing links a draft to later corrections; the sums stay exactly the replay of the rows."""
+    """A draft that no longer matches what the loan shipped cannot be submitted (decided 12/16)."""
     ret = returns.start_return(repos, shipped.id, user)
     for m in [m for m in all_rows(repos) if m.document_id == shipped.id]:
         inventory.reverse(repos, m.id, user)
-    returns.submit_return(repos, ret, user)  # still allowed
+    with pytest.raises(StaleDraft):
+        returns.submit_return(repos, ret, user)
     assert current(inventory.trace_lot(repos, "J1")) == replay(repos, "J1")
-    assert tray_of(repos, H1, "S1") == {("A1", "J1"): -1, ("A1", "J2"): -1}
+    assert tray_of(repos, H1, "S1") == {}
 
 
 def test_movements_exist_only_for_submitted_documents_so_drafts_cannot_be_reversed(
@@ -1489,14 +1490,14 @@ def test_migration_0004_adds_a_unique_index_and_downgrade_removes_it_keeping_eve
     engine.dispose()
 
 
-def test_the_migrated_schema_has_no_drift_against_the_models_and_head_is_0004(tmp_path):
+def test_the_migrated_schema_has_no_drift_against_the_models_and_head_is_0005(tmp_path):
     url = f"sqlite:///{tmp_path}/m.db"
     command.upgrade(alembic_cfg(url), "head")
     engine = make_engine(url)
     with engine.connect() as c:
         assert (
             c.exec_driver_sql("select version_num from alembic_version").scalar()
-            == "0004"
+            == "0005"
         )
         diff = compare_metadata(MigrationContext.configure(c), Base.metadata)
     engine.dispose()
@@ -1792,21 +1793,14 @@ def test_a_loan_with_every_line_reversed_cannot_be_returned_at_all(repos, user, 
 # ----------------------------------------------------------------- stale drafts (judged in the plan)
 
 
-def test_a_draft_return_made_before_the_loan_was_reversed_is_stale_and_cannot_be_replaced(repos, user, shipped):
-    """Observation (medium-low): the draft keeps old lines, a loan takes one return only, so it cannot be redone."""
+def test_a_draft_return_made_before_the_loan_was_reversed_can_be_discarded_and_redone(repos, user, shipped):
     ret = returns.start_return(repos, shipped.id, user)
     for m in [m for m in all_rows(repos) if m.document_id == shipped.id]:
         inventory.reverse(repos, m.id, user)
-    with pytest.raises(Exception) as e:
-        returns.start_return(repos, shipped.id, user)
-    assert "已建立退回單" in str(e.value)
-    assert ret_lines(ret) == [("J1", 1), ("J2", 1)]  # the old snapshot
-    returns.submit_return(repos, ret, user)  # accepted, and the books go wrong in the open: negative at the hospital
-    assert tray_of(repos, H1, "S1") == {("A1", "J1"): -1, ("A1", "J2"): -1}
-    assert current(inventory.trace_lot(repos, "J1")) == replay(repos, "J1")  # still visible, still reversible
-    for m in [m for m in all_rows(repos) if m.document_id == ret.id]:
-        inventory.reverse(repos, m.id, user)
-    assert tray_of(repos, H1, "S1") == {}
+    with pytest.raises(StaleDraft):
+        returns.submit_return(repos, ret, user)
+    returns.discard_draft(repos, ret)
+    assert ret_lines(returns.start_return(repos, shipped.id, user)) == []  # nothing is left at the hospital
 
 
 def test_a_draft_loan_made_before_a_baseline_reversal_is_refused(repos, user, bound_item, scan):
@@ -1909,7 +1903,8 @@ def test_a_loan_reversal_racing_the_return_submit_never_500s_and_the_books_stay_
     loan_id, ret_id, loan_mid = loan_and_draft_return(filedb)
     codes = posts(filedb, [("POST", f"/returns/{ret_id}/submit", {}), ("POST", f"/movements/{loan_mid}/reverse", {})] * 3)
     clean(codes)
-    assert sorted(codes).count(303) >= 2 and set(codes) <= {303, 409}, codes
+    # The reversal and the submit: whichever goes first wins; a corrected loan makes the draft stale.
+    assert sorted(codes).count(303) >= 1 and set(codes) <= {303, 409}, codes
     rows = ledger_ok(filedb)
     assert len([m for m in rows if m.document_id == ret_id]) in (0, 2)  # the return is all or nothing
     with filedb.maker() as s:

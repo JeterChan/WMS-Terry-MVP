@@ -15,6 +15,7 @@ from pathlib import Path
 import httpx
 import pytest
 from playwright.sync_api import Page, expect
+from test_ticket06_e2e import page_update
 
 pytestmark = pytest.mark.e2e
 
@@ -148,7 +149,7 @@ def scan(page: Page, text: str):
     """Emulate the gun: type into whatever has focus (no click, no fill), then Enter."""
     expect(scan_box(page)).to_be_focused()
     page.keyboard.type(text)
-    with page.expect_navigation():
+    with page_update(page):
         page.keyboard.press("Enter")
 
 
@@ -195,7 +196,7 @@ def bind_first_label(page: Page, label: str = REAL_LABEL, search: str = "脊椎"
     expect(page.get_by_role("heading", name="新的條碼：請綁定品項")).to_be_visible()
     page.locator("input[name=q]").fill(search)
     page.get_by_role("button", name="搜尋", exact=True).click()
-    with page.expect_navigation():
+    with page_update(page):
         page.locator("table tbody tr", has_text="A1001").get_by_role(
             "button", name="綁定並加入"
         ).click()
@@ -251,7 +252,7 @@ def test_full_inbound_journey_with_a_scanner_gun(page: Page, fresh_server):
     page.get_by_role("button", name="搜尋", exact=True).click()
     expect(page.locator("table tbody tr", has_text="A1001")).to_be_visible()
     expect(page.locator("table tbody tr", has_text="B2002")).to_have_count(0)
-    with page.expect_navigation():
+    with page_update(page):
         page.locator("table tbody tr", has_text="A1001").get_by_role(
             "button", name="綁定並加入"
         ).click()
@@ -284,12 +285,11 @@ def test_full_inbound_journey_with_a_scanner_gun(page: Page, fresh_server):
     # --- an unlisted item: bind panel again, but register it as 未建檔 with a reason
     scan(page, f"(01){GTIN2}(10)X9")
     expect(page.get_by_role("heading", name="新的條碼：請綁定品項")).to_be_visible()
+    panel_url = page.url
     page.get_by_role(
         "button", name="以未建檔品項登錄"
     ).click()  # empty: the browser refuses (required)
-    expect(page).to_have_url(
-        re.compile(r"/inbound/\d+/scan$")
-    )  # still the panel, nothing sent
+    expect(page).to_have_url(panel_url)  # still the panel, nothing sent
     expect(page.get_by_role("heading", name="新的條碼：請綁定品項")).to_be_visible()
     assert line_rows(page).count() == 4
     page.locator("input[name=reason]").fill(
@@ -300,7 +300,7 @@ def test_full_inbound_journey_with_a_scanner_gun(page: Page, fresh_server):
     expect(page.get_by_role("heading", name="新的條碼：請綁定品項")).to_be_visible()
     assert line_rows(page).count() == 4
     page.locator("input[name=reason]").fill("新品尚未建檔")
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="以未建檔品項登錄").click()
     assert line_rows(page).count() == 5
     cells = line_cells(page, 4)
@@ -314,18 +314,19 @@ def test_full_inbound_journey_with_a_scanner_gun(page: Page, fresh_server):
     # --- edit a quantity (a multi-piece pack), including refused values
     first = line_rows(page).nth(0)
     first.locator("input[name=qty]").fill("5")
-    with page.expect_navigation():
+    with page_update(page):
         first.get_by_role("button", name="改數量").click()
     assert line_qtys(page)[0] == "5"
     for bad in ("0", "-2", "1.5", "abc"):
         line_rows(page).nth(0).locator("input[name=qty]").fill(bad)
-        line_rows(page).nth(0).get_by_role("button", name="改數量").click()
+        with page_update(page):
+            line_rows(page).nth(0).get_by_role("button", name="改數量").click()
         expect(page.locator(".error")).to_contain_text("數量必須是 1 到")
         assert line_qtys(page)[0] == "5", bad  # nothing changed
 
     # --- delete the LOT3 draft line
     lot3 = page.locator("table tbody tr", has_text="LOT3")
-    with page.expect_navigation():
+    with page_update(page):
         lot3.get_by_role("button", name="刪除").click()
     expect(page.locator("table tbody tr", has_text="LOT3")).to_have_count(0)
     assert line_rows(page).count() == 4
@@ -341,7 +342,7 @@ def test_full_inbound_journey_with_a_scanner_gun(page: Page, fresh_server):
     page.goto(detail_url)
 
     # --- submit: the page locks
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="送出", exact=True).click()
     expect(page.get_by_role("heading", level=1)).to_have_text(
         re.compile(r"IN-0001\s+已送出")
@@ -415,7 +416,7 @@ def test_full_inbound_journey_with_a_scanner_gun(page: Page, fresh_server):
     expect(
         page.get_by_text("配對的倉庫不同")
     ).to_be_visible()  # the notice is kept on the document
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="送出", exact=True).click()
     expect(page.get_by_text("配對的倉庫不同")).to_be_visible()
     page.get_by_role("link", name="查看 天誠寄存倉 庫存").click()
@@ -490,7 +491,7 @@ def test_html_in_scans_reasons_and_names_is_inert_in_a_real_browser(
         page, f"(01){GTIN2}(10){payload}"
     )  # unlisted: the raw text is echoed into hidden inputs
     page.locator("input[name=reason]").fill(payload)
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="以未建檔品項登錄").click()
     page.wait_for_timeout(300)
     assert (
@@ -503,7 +504,7 @@ def test_html_in_scans_reasons_and_names_is_inert_in_a_real_browser(
         and payload in line_cells(page, 1)[-1]
         or payload in " ".join(line_cells(page, 1))
     )
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="送出", exact=True).click()
     page.get_by_role("link", name="查看 冠亞暫存倉 庫存").click()
     page.wait_for_timeout(300)
@@ -559,7 +560,7 @@ def test_a_bind_from_a_stale_tab_after_submit_is_refused_and_binds_nothing(
     detail_url = page.url
     scan(page, f"(01){GTIN2}(10)X9")
     page.locator("input[name=reason]").fill("新品尚未建檔")
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="以未建檔品項登錄").click()
 
     # a second tab, still a draft, is showing the bind panel for the real label
@@ -572,7 +573,7 @@ def test_a_bind_from_a_stale_tab_after_submit_is_refused_and_binds_nothing(
 
     # the first tab submits
     page.goto(detail_url)
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="送出", exact=True).click()
     expect(page.get_by_text("已送出，不能再修改。")).to_be_visible()
 
@@ -591,3 +592,23 @@ def test_a_bind_from_a_stale_tab_after_submit_is_refused_and_binds_nothing(
     )  # offered for binding again
     page.goto(base + "/warehouses/冠亞暫存倉")
     assert [r[-1] for r in table_rows(page)] == ["1"]  # only the unlisted X9 piece
+
+
+def test_a_quantity_typed_but_not_saved_holds_the_submit_back(page: Page, fresh_server):
+    base = fresh_server
+    login(page, base)
+    upload_master(page, base)
+    open_new_inbound(page, base)
+    bind_first_label(page)
+    qty = line_rows(page).nth(0).locator("input[name=qty]")
+
+    qty.fill("5")
+    page.get_by_role("button", name="送出", exact=True).click()
+
+    expect(page.get_by_text("紅框的數量改了還沒存")).to_be_visible()
+    expect(page.get_by_role("heading", level=1)).to_contain_text("草稿")
+    with page_update(page):
+        line_rows(page).nth(0).get_by_role("button", name="改數量").click()
+    with page_update(page):
+        page.get_by_role("button", name="送出", exact=True).click()
+    expect(page.get_by_role("heading", level=1)).to_contain_text("已送出")

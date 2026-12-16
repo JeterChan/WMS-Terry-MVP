@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Integer, String, Text, column
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -49,8 +49,16 @@ class GtinBinding(Base):
 
 class Document(Base):
     __tablename__ = "documents"
-    # A loan takes one return document only (a backstop for the check in services.returns).
-    __table_args__ = (Index("uq_documents_loan_id", "loan_id", unique=True),)
+    # A loan takes one return document only, discarded ones aside (a backstop for the check in services.returns).
+    __table_args__ = (
+        Index(
+            "uq_documents_loan_id",
+            "loan_id",
+            unique=True,
+            sqlite_where=column("status") != "discarded",
+            postgresql_where=column("status") != "discarded",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(String)  # inbound/baseline/exchange_out/loan/return
