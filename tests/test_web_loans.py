@@ -444,3 +444,24 @@ def test_the_source_tray_survives_the_bind_panel_its_search_and_the_expiry_refus
     assert r.status_code == 409 and "不得借出" in r.text
     assert 'name="source_tray" value="S2"' in r.text
     assert [l.lot for l in loan_lines(repos, path)] == ["L1"]
+
+
+def test_an_htmx_scan_answers_with_the_page_and_the_line_it_touched(logged_in_client, repos, tray_s1):
+    path = open_loan(logged_in_client)
+    r = logged_in_client.post(f"{path}/scan", data={"raw": label("L1")}, headers={"HX-Request": "true"})
+    assert r.status_code == 200 and 'id="side-status" hx-swap-oob="true" data-result="ok"' in r.text
+    line = documents.get_document(repos, doc_id(path), "loan").lines[0].id
+    assert f'action="{path}/lines/{line}/undo"' in r.text
+
+    assert post(logged_in_client, f"{path}/lines/{line}/undo").status_code == 303
+    assert documents.get_document(repos, doc_id(path), "loan").lines[0].confirmed_qty == 0
+
+
+def test_a_discarded_draft_leaves_the_list_and_its_page_offers_no_scan(logged_in_client, repos, tray_s1):
+    path = open_loan(logged_in_client)
+    r = post(logged_in_client, f"{path}/discard")
+    assert r.status_code == 303 and r.headers["location"] == "/loans"
+    assert "沒有進行中的借出單" in logged_in_client.get("/loans").text
+    page = logged_in_client.get(path).text
+    assert "已丟棄" in page and f'action="{path}/scan"' not in page and f'action="{path}/submit"' not in page
+    assert post(logged_in_client, f"{path}/scan", raw=label("L1")).status_code == 409

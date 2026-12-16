@@ -26,6 +26,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
+from app.services.errors import StaleDraft
 from app.config import Settings
 from app.db import get_session, make_engine
 from app.main import create_app
@@ -344,15 +345,14 @@ def test_a_tray_with_only_negative_content_is_an_empty_loan(repos, user, master,
         loans.submit_loan(repos, loan, user)
 
 
-def test_the_prefill_is_a_snapshot_taken_when_the_loan_is_opened_observation(
+def test_a_draft_is_refused_when_the_tray_gained_content_after_it_was_opened(
     repos, user, s1, scan
 ):
-    """Observation: content added to the company tray after opening is not shipped and stays there."""
     loan = start(repos, user)
     baseline(repos, user, scan, "S1", ["LATE"])
-    loans.submit_loan(repos, loan, user)
-    assert "LATE" not in {lot for _, lot in tray(repos, "林口長庚")}
-    assert tray(repos, CO) == {("A1", "LATE"): 1}
+    with pytest.raises(StaleDraft):
+        loans.submit_loan(repos, loan, user)
+    assert tray(repos, "林口長庚") == {}
 
 
 # =============================================================== AC3 rescan of a prefilled item+lot only confirms

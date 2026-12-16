@@ -38,6 +38,17 @@ class WrongSourceWarehouse(ValueError):
 class AlreadySubmitted(ValueError):
     """A submitted document is locked; it cannot be edited or submitted again."""
 
+    @classmethod
+    def of(cls, doc):
+        """The refusal for a document that is no longer a draft."""
+        if doc.status == "discarded":
+            return cls("草稿已丟棄，不能再修改")
+        return cls("單據已送出，不能再修改")
+
+
+class StaleDraft(ValueError):
+    """The stock a draft was built from has changed since (message is shown)."""
+
 
 class EmptyDocument(ValueError):
     """A document without any line cannot be submitted."""

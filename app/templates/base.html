@@ -4,22 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}批號追蹤 PoC{% endblock %}</title>
-  <style>
-    body { font-family: system-ui, "Noto Sans TC", sans-serif; margin: 0; color: #222; }
-    nav { display: flex; flex-wrap: wrap; gap: .25rem 1rem; padding: .75rem 1rem; background: #1f3a5f; }
-    nav a, nav button { color: #fff; text-decoration: none; background: none; border: 0; font: inherit; cursor: pointer; padding: 0; }
-    main { padding: 1rem; max-width: 60rem; margin: 0 auto; }
-    .error { color: #b00020; }
-    .success { color: #0a6b2d; }
-    table { border-collapse: collapse; width: 100%; }
-    .photos { display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; padding: 0; }
-    .photos img { max-width: 100%; max-height: 14rem; border: 1px solid #ddd; }
-    .feedback-button { position: fixed; right: 1rem; bottom: 1rem; z-index: 10; background: #b00020; color: #fff; padding: .6rem 1rem; border-radius: 2rem; text-decoration: none; box-shadow: 0 2px 6px rgba(0,0,0,.3); }
-    th, td { text-align: left; padding: .35rem .6rem; border-bottom: 1px solid #ddd; }
-  </style>
+  <link rel="stylesheet" href="/static/app.css">
   {% block head %}{% endblock %}
 </head>
-<body>
+<body class="at-{{ request.url.path.split('/')[1] }}">
   {% if user %}
   <nav>
     <a href="/">首頁</a>
@@ -32,13 +20,14 @@
     <a href="/reconcile">對帳</a>
     <a href="/lots">批號查詢</a>
     <a href="/export">匯出</a>
-    <form method="post" action="/logout" style="display:inline"><button type="submit">登出</button></form>
+    <form method="post" action="/logout"><button type="submit">登出</button></form>
   </nav>
   {% endif %}
-  <main>{% block content %}{% endblock %}</main>
+  <main{% block main_attrs %}{% endblock %}>{% block content %}{% endblock %}</main>
   {% if user %}
   <a class="feedback-button" href="/feedback?screen={{ (request.url.path ~ ('?' ~ request.url.query if request.url.query else '')) | quote_all }}">這裡不符合實際</a>
   {% endif %}
   <script src="/static/htmx.min.js"></script>
+  {% block scripts %}{% endblock %}
 </body>
 </html>

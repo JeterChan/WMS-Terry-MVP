@@ -25,6 +25,7 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
+from app.services.errors import StaleDraft
 from app.db import Base, make_engine
 from app.models import Document, DocumentLine, User
 from app.repositories import Repositories
@@ -892,21 +893,16 @@ def test_the_shortfall_block_of_the_next_loan_equals_the_replenishment_list(
     assert short == listed == [("A1", "L1", 1), ("A1", "L9", 1), ("A2", "M1", 1)]
 
 
-def test_an_older_draft_loan_of_the_tray_that_ships_after_the_return_ships_its_stale_content_observation(
+def test_an_older_draft_loan_of_the_tray_is_refused_after_a_return_changed_the_tray(
     repos, user, s1
 ):
-    """Observation (the #7 'prefill is a snapshot' note, now with returns): a draft opened before the tray
-    went out still lists L1 x2; after a return that used one, submitting it ships two pieces from a tray that
-    holds one, and the company tray shows -1. The totals stay right; reconciliation would show the -1."""
     older = start(repos, user, to=H2)  # opened while the tray was at home
     first = ship(repos, user, to=H)
     back(repos, user, first, {"L1": 1})
-    loans.submit_loan(repos, older, user)
-    assert tray(repos, CO, "S1")[("A1", "L1")] == -1
-    assert tray(repos, H2, "S1")[("A1", "L1")] == 2
-    assert (
-        world(repos)[("A1", "L1")] == 2 + 0
-    )  # 2 at the hospital, -1 at home, 1 used = 2 in all
+    with pytest.raises(StaleDraft):
+        loans.submit_loan(repos, older, user)
+    assert tray(repos, CO, "S1")[("A1", "L1")] == 1
+    assert tray(repos, H2, "S1") == {}
 
 
 # ================================================================== layering, locks, constraints

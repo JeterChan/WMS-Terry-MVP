@@ -134,7 +134,7 @@ def list_documents(repos: Repositories, kind: str, limit: int = 50) -> list[Docu
 
 def _require_draft(doc: Document) -> None:
     if doc.status != "draft":
-        raise AlreadySubmitted("單據已送出，不能再修改")
+        raise AlreadySubmitted.of(doc)
 
 
 def lock_draft(repos: Repositories, doc: Document) -> None:
@@ -146,7 +146,7 @@ def lock_draft(repos: Repositories, doc: Document) -> None:
     """
     if not repos.documents.lock_draft(doc):
         repos.rollback()
-        raise AlreadySubmitted("單據已送出，不能再修改")
+        raise AlreadySubmitted.of(doc)
 
 
 def scan_item(repos: Repositories, scan: ScanResult, reason: str | None) -> Item:

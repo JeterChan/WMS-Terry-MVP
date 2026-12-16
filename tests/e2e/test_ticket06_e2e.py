@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
@@ -144,6 +145,20 @@ def upload_master(page: Page, base: str):
     expect(page.locator(".success")).to_have_text("匯入完成：新增 2、更新 0")
 
 
+@contextmanager
+def page_update(page: Page):
+    """Wait for what a click or Enter does: the loan page swaps parts of itself, other pages reload."""
+    before = page.evaluate(
+        "() => { window.__same_document = true; return Number(document.getElementById('workbench')?.dataset.swaps || 0) }"
+    )
+    yield
+    page.wait_for_function(
+        "n => !window.__same_document || Number(document.getElementById('workbench')?.dataset.swaps || 0) > n",
+        arg=before,
+    )
+    page.wait_for_load_state()
+
+
 def scan_box(page: Page):
     return page.locator("input[name=raw]:not([type=hidden])")
 
@@ -152,7 +167,7 @@ def scan(page: Page, text: str):
     """Emulate the gun: type into whatever has focus (no click, no fill), then Enter."""
     expect(scan_box(page)).to_be_focused()
     page.keyboard.type(text)
-    with page.expect_navigation():
+    with page_update(page):
         page.keyboard.press("Enter")
 
 
@@ -162,7 +177,7 @@ def bind_via_panel(page: Page, label: str, search: str, item_code: str):
     expect(page.get_by_role("heading", name="新的條碼：請綁定品項")).to_be_visible()
     page.locator("input[name=q]").fill(search)
     page.get_by_role("button", name="搜尋", exact=True).click()
-    with page.expect_navigation():
+    with page_update(page):
         page.locator("table tbody tr", has_text=item_code).get_by_role(
             "button", name="綁定並加入"
         ).click()
@@ -179,7 +194,7 @@ def table_rows(page: Page, index: int = -1) -> list[list[str]]:
 
 
 def submit_document(page: Page):
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="送出", exact=True).click()
     expect(page.get_by_text("已送出，不能再修改。")).to_be_visible()
 
