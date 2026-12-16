@@ -1,4 +1,4 @@
-"""Ticket #7「借出規則」 in a real browser: expiry prompt, 移出此件 and borrowing from another tray.
+"""Ticket #7「借出規則」 in a real browser: expiry refusal, 移出此件 and borrowing from another tray.
 
 Reuses the live-server fixture and page helpers of the #6 end-to-end tests.
 Run only these with `uv run pytest -m e2e tests/e2e/test_ticket07_e2e.py`.
@@ -32,6 +32,8 @@ from test_ticket06_e2e import (  # noqa: F401  (fresh_server is a fixture)
 
 pytestmark = pytest.mark.e2e
 
+REFUSAL = "效期剩不到一年，不得借出，請換貨"
+
 
 def test_expiry_prompt_remove_and_borrowing_in_one_loan(page: Page, fresh_server):
     base = fresh_server
@@ -43,14 +45,11 @@ def test_expiry_prompt_remove_and_borrowing_in_one_loan(page: Page, fresh_server
     open_loan(page, base, "S-01")
     loan_opened(page, base)
 
-    # a piece that expires within a year: the page asks for a reason and keeps the scan waiting
+    # a piece that expires within a year is refused
     scan(page, f"(01){GTIN}(10)SOON(17)200101")
-    expect(page.get_by_text("效期剩不到一年，請填原因").first).to_be_visible()
+    expect(page.locator(".error")).to_have_text(REFUSAL)
+    expect(page.locator("input[name=expiry_reason]")).to_have_count(0)
     assert not [r for r in table_rows(page) if "SOON" in r]
-    page.locator("input[name=expiry_reason]").fill("急件，醫師指定")
-    with page.expect_navigation():
-        page.get_by_role("button", name="填原因並加入").click()
-    assert any("SOON" in r and any("效期原因：急件，醫師指定" in c for c in r) for r in table_rows(page))
 
     # 移出此件 on one prefilled line, with a reason
     drop = page.locator("table tbody tr", has_text="DROP")
@@ -68,11 +67,11 @@ def test_expiry_prompt_remove_and_borrowing_in_one_loan(page: Page, fresh_server
 
     submit_document(page)
 
-    # the hospital tray (first hospital in the form) holds KEEP, SOON and BORROW; S-02 lost its piece; DROP stayed in the company warehouse
+    # the hospital tray (first hospital in the form) holds KEEP and BORROW; S-02 lost its piece; DROP stayed in the company warehouse
     page.get_by_role("link", name="查看 台北長庚 的出貨盤 S-01 內容").click()
     page.wait_for_load_state()
     body = page.locator("table").last.inner_text()
-    assert "KEEP" in body and "SOON" in body and "BORROW" in body and "DROP" not in body
+    assert "KEEP" in body and "BORROW" in body and "SOON" not in body and "DROP" not in body
     page.goto(f"{base}/warehouses/%E5%86%A0%E4%BA%9E%E6%9A%AB%E5%AD%98%E5%80%89")
     loose = page.locator("table").last.inner_text()
     assert "DROP" in loose and "BORROW" not in loose and "KEEP" not in loose
@@ -83,7 +82,6 @@ def test_expiry_prompt_remove_and_borrowing_in_one_loan(page: Page, fresh_server
 # =====================================================================================
 
 GTIN3 = "00000000000017"  # never bound: an unlisted item
-REASON_PROMPT = "效期剩不到一年，請填原因"
 
 
 def taiwan_today() -> date:
@@ -139,42 +137,29 @@ def stock_loose_at(page: Page, base: str, supplier: str, lots: list[str]):
     submit_document(page)
 
 
-def test_expiry_prompt_through_the_scanner_flow(page: Page, fresh_server):
+def test_near_expiry_refusal_through_the_scanner_flow(page: Page, fresh_server):
     base = fresh_server
     login(page, base)
     upload_master(page, base)
     make_tray(page, base, "S-01", lots=("KEEP",))
     open_loan(page, base, "S-01")
     loan_opened(page, base)
-    loan_url = page.url
 
     today = taiwan_today()
     target = one_year_later(today)
     day = timedelta(days=1)
 
-    # one day short of a year: the scan is held, the page asks, the reason box has the keyboard
-    scan(page, label("SHORT", target - day))
-    expect(page.locator(".error")).to_have_text(REASON_PROMPT)
-    expect(page.get_by_role("heading", name="效期剩不到一年")).to_be_visible()
-    expect(page.locator("input[name=expiry_reason]")).to_be_focused()
-    assert not rows_with(page, "SHORT")
-    # a blank (spaces only) reason passes the browser's `required` but not the server
-    page.keyboard.type("   ")
-    with page.expect_navigation():
-        page.keyboard.press("Enter")
-    expect(page.locator(".error")).to_have_text(REASON_PROMPT)
-    assert not rows_with(page, "SHORT")
-    # a real reason, typed and sent with the keyboard only
-    page.locator("input[name=expiry_reason]").fill("")
-    page.keyboard.type("醫師指定，急件")
-    with page.expect_navigation():
-        page.keyboard.press("Enter")
-    (row,) = rows_with(page, "SHORT")
-    assert row[2] == "SHORT" and "效期原因：醫師指定，急件" in row[8]
-    expect(scan_box(page)).to_be_focused()  # the gun can carry on at once
-    expect(page.locator(".error")).to_have_count(0)
+    # one day short of a year, and already expired (gun format): refused, the scan box keeps the keyboard
+    for lot, raw in (
+        ("SHORT", label("SHORT", target - day)),
+        ("OLD", "]C1" + f"01{GTIN}10OLD\x1d17{yymmdd(today - day)}"),
+    ):
+        scan(page, raw)
+        expect(page.locator(".error")).to_have_text(REFUSAL)
+        expect(scan_box(page)).to_be_focused()
+        assert not rows_with(page, lot)
 
-    # exactly one year, a year and a day, a far date, only a manufacture date, no date at all: no prompt, no reason kept
+    # exactly one year, a year and a day, a far date, only a manufacture date, no date at all: accepted
     for lot, exp, mfg in (
         ("EXACT", target, None),
         ("PLUS1", target + day, None),
@@ -184,25 +169,9 @@ def test_expiry_prompt_through_the_scanner_flow(page: Page, fresh_server):
     ):
         scan(page, label(lot, exp, mfg))
         expect(page.locator(".error")).to_have_count(0)
-        (row,) = rows_with(page, lot)
-        assert "效期原因" not in row[8], lot
-
-    # an expired piece also goes in with a reason; the gun format with `]C1` and a group separator works too
-    scan(page, "]C1" + f"01{GTIN}10OLD\x1d17{yymmdd(today - day)}")
-    expect(page.locator(".error")).to_have_text(REASON_PROMPT)
-    page.keyboard.type("退貨品，已過期")
-    with page.expect_navigation():
-        page.keyboard.press("Enter")
-    (old,) = rows_with(page, "OLD")
-    assert "效期原因：退貨品，已過期" in old[8]
+        assert rows_with(page, lot), lot
 
     submit_document(page)
-    # the reasons are kept on the submitted loan
-    page.goto(loan_url)
-    assert "效期原因：醫師指定，急件" in rows_with(page, "SHORT")[0][8]
-    assert "效期原因：退貨品，已過期" in rows_with(page, "OLD")[0][8]
-    shipped = lots_on(page, tray_url(base, "台北長庚", "S-01"))
-    assert sorted(shipped) == sorted(["KEEP", "SHORT", "EXACT", "PLUS1", "FAR", "MFGONLY", "NODATE", "OLD"])
 
 
 def test_wrong_source_warehouse_is_refused_in_the_loan_flow(page: Page, fresh_server):
@@ -456,10 +425,7 @@ def test_all_three_rules_in_one_urgent_loan_and_the_pages_after(page: Page, fres
 
     near = taiwan_today() + timedelta(days=30)
     scan(page, label("NEAR", near))
-    expect(page.locator(".error")).to_have_text(REASON_PROMPT)
-    page.keyboard.type("急件")
-    with page.expect_navigation():
-        page.keyboard.press("Enter")
+    expect(page.locator(".error")).to_have_text(REFUSAL)
     scan(page, label("ELSEWHERE"))
     expect(page.locator(".error")).to_contain_text("此材料不在")
     drop = page.locator("table tbody tr", has_text="DROP")
@@ -474,10 +440,9 @@ def test_all_three_rules_in_one_urgent_loan_and_the_pages_after(page: Page, fres
 
     # a second submit from a stale copy of the page changes nothing
     page.goto(loan_url)
-    assert sorted(lots_on(page, tray_url(base, "台北長庚", "S-01"))) == ["BORROW", "KEEP", "NEAR"]
+    assert sorted(lots_on(page, tray_url(base, "台北長庚", "S-01"))) == ["BORROW", "KEEP"]
     assert lots_on(page, tray_url(base, CO, "S-02")) == []
-    # NEAR was scanned without being in stock: it goes out of loose stock as -1 (negative sums are allowed)
-    assert lots_on(page, f"{base}/warehouses/{quote(CO, safe='')}") == ["DROP", "NEAR"]
+    assert lots_on(page, f"{base}/warehouses/{quote(CO, safe='')}") == ["DROP"]
     page.goto(base + "/trays")
     listed = [r for r in table_rows(page)]
     assert any(r[0] == "S-01" and r[1] == "台北長庚" for r in listed)

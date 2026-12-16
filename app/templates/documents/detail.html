@@ -14,19 +14,6 @@
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
 {% if doc.status == "draft" %}
-  {% if expiry_scan %}
-  <section>
-    <h2>效期剩不到一年</h2>
-    <p>GTIN {{ expiry_scan.data.gtin }}，批號 {{ expiry_scan.data.lot or "（無）" }}，效期 {{ expiry_scan.data.exp_date }}。請填原因，才能加入這一件。</p>
-    <form method="post" action="{{ base }}/{{ 'scan' if expiry_scan.item else 'unregistered' }}">
-      <input type="hidden" name="raw" value="{{ expiry_raw }}">
-      <input type="hidden" name="source_tray" value="{{ source_tray }}">
-      {% if not expiry_scan.item %}<input type="hidden" name="reason" value="{{ reason }}">{% endif %}
-      <label>效期原因 <input name="expiry_reason" maxlength="500" size="40" required autofocus></label>
-      <button type="submit">填原因並加入</button>
-    </form>
-  </section>
-  {% endif %}
   {% with action = base ~ "/scan" %}{% include "_scan.html" %}{% endwith %}
   {% if pending_scan %}{% include "_bind.html" %}{% endif %}
 {% endif %}
@@ -77,7 +64,6 @@
       {% endif %}
       <td>
         {% if line.removed %}已移出：{{ line.reason }}{% else %}{{ line.reason or "" }}{% endif %}
-        {% if line.expiry_reason %}效期原因：{{ line.expiry_reason }}{% endif %}
       </td>
       {% if doc.status == "draft" %}
       <td>

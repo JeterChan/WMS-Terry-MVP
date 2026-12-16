@@ -35,7 +35,7 @@ from app.services.catalog import EcRow, bind_gtin, import_items, resolve_scan
 from app.services.errors import (
     AlreadySubmitted,
     EmptyDocument,
-    ExpiryReasonRequired,
+    ExpiringSoon,
     InvalidInput,
     ReasonRequired,
     WrongSourceWarehouse,
@@ -138,7 +138,6 @@ def lines_state(loan):
             ln.source_tray,
             ln.removed,
             ln.reason,
-            ln.expiry_reason,
         )
         for ln in loan.lines
     ]
@@ -344,23 +343,18 @@ def test_a_leap_day_plus_one_year_is_feb_28_never_mar_1():
         (date(2027, 2, 28), "280229", False),
     ],
 )
-def test_a_scan_asks_for_a_reason_exactly_when_the_expiry_is_before_today_plus_one_year(
+def test_a_scan_is_refused_exactly_when_the_expiry_is_before_today_plus_one_year(
     repos, user, s1, today, exp, prompt
 ):
     loan = start(repos, user)
     piece = sc(repos, "NEW", exp=exp)
     if prompt:
-        with pytest.raises(ExpiryReasonRequired) as e:
+        with pytest.raises(ExpiringSoon) as e:
             loans.add_loan_scan(repos, loan, piece, today=today)
-        assert str(e.value) == "效期剩不到一年，請填原因"
+        assert str(e.value) == "效期剩不到一年，不得借出，請換貨"
         assert [ln.lot for ln in loan.lines] == ["L1", "L2", "M1"]
-        line = loans.add_loan_scan(
-            repos, loan, piece, expiry_reason="急件", today=today
-        )
-        assert line.expiry_reason == "急件"
     else:
-        line = loans.add_loan_scan(repos, loan, piece, today=today)
-        assert line.expiry_reason is None
+        assert loans.add_loan_scan(repos, loan, piece, today=today).lot == "NEW"
 
 
 def test_only_a_manufacture_date_is_never_checked_however_old(repos, user, s1):
@@ -368,18 +362,13 @@ def test_only_a_manufacture_date_is_never_checked_however_old(repos, user, s1):
     line = loans.add_loan_scan(
         repos, loan, sc(repos, "OLD", mfg="000101"), today=TODAY
     )  # made in the year 2000
-    assert (line.mfg_date, line.exp_date, line.expiry_reason) == (
-        date(2000, 1, 1),
-        None,
-        None,
-    )
-    nothing = loans.add_loan_scan(repos, loan, sc(repos, "NODATE"), today=TODAY)
-    assert nothing.expiry_reason is None
+    assert (line.mfg_date, line.exp_date) == (date(2000, 1, 1), None)
+    assert loans.add_loan_scan(repos, loan, sc(repos, "NODATE"), today=TODAY).lot == "NODATE"
 
 
 def test_a_label_with_both_dates_is_checked_on_its_expiry(repos, user, s1):
     loan = start(repos, user)
-    with pytest.raises(ExpiryReasonRequired):
+    with pytest.raises(ExpiringSoon):
         loans.add_loan_scan(
             repos, loan, sc(repos, "BOTH", exp="270101", mfg="250101"), today=TODAY
         )
@@ -412,166 +401,38 @@ def test_the_default_today_of_a_scan_is_taiwan_time_not_utc(repos, user, s1, fre
     """16:30 UTC on 12/15 is already 12/16 in Taiwan: exp 2027-12-15 is one day short of a year there."""
     freeze(datetime(2026, 12, 15, 16, 30, tzinfo=timezone.utc))
     loan = start(repos, user)
-    with pytest.raises(ExpiryReasonRequired):
-        loans.add_loan_scan(
-            repos, loan, sc(repos, "T1", exp="271215")
-        )  # no `today`: the default is read
-    assert (
-        loans.add_loan_scan(repos, loan, sc(repos, "T2", exp="271216")).expiry_reason
-        is None
-    )
-    freeze(
-        datetime(2026, 12, 15, 15, 59, tzinfo=timezone.utc)
-    )  # 23:59 on 12/15 in Taiwan
-    assert (
-        loans.add_loan_scan(repos, loan, sc(repos, "T3", exp="271215")).expiry_reason
-        is None
-    )
-    with pytest.raises(ExpiryReasonRequired):
+    with pytest.raises(ExpiringSoon):
+        loans.add_loan_scan(repos, loan, sc(repos, "T1", exp="271215"))  # no `today`: the default is read
+    assert loans.add_loan_scan(repos, loan, sc(repos, "T2", exp="271216")).lot == "T2"
+    freeze(datetime(2026, 12, 15, 15, 59, tzinfo=timezone.utc))  # 23:59 on 12/15 in Taiwan
+    assert loans.add_loan_scan(repos, loan, sc(repos, "T3", exp="271215")).lot == "T3"
+    with pytest.raises(ExpiringSoon):
         loans.add_loan_scan(repos, loan, sc(repos, "T4", exp="271214"))
 
 
 # ==================================================================================== AC1 reasons
 
 
-@pytest.mark.parametrize("blank", [None, "", " ", "   ", "　", "　 　", " ", " "])
-def test_a_blank_expiry_reason_never_lets_the_piece_in(repos, user, s1, blank):
-    loan = start(repos, user)
-    before = lines_state(loan)
-    with pytest.raises(ExpiryReasonRequired):
-        loans.add_loan_scan(
-            repos, loan, sc(repos, "R1", exp="270101"), expiry_reason=blank, today=TODAY
-        )
-    assert lines_state(loan) == before
-
-
-@pytest.mark.parametrize(
-    "bad", ["a\x00b", "a\tb", "a\nb", "a\rb", "a\x7fb", "a\x85b", "x" * 501, "字" * 501]
-)
-def test_a_control_character_or_501_characters_is_an_invalid_expiry_reason(
-    repos, user, s1, bad
-):
-    loan = start(repos, user)
-    before = lines_state(loan)
-    with pytest.raises(InvalidInput):
-        loans.add_loan_scan(
-            repos, loan, sc(repos, "R1", exp="270101"), expiry_reason=bad, today=TODAY
-        )
-    assert lines_state(loan) == before
-
-
-@pytest.mark.parametrize(
-    "given, kept",
-    [
-        ("急件", "急件"),
-        ("  急件  ", "急件"),
-        ("　急件　", "急件"),
-        ("x" * 500, "x" * 500),
-        ("字" * 500, "字" * 500),
-        ("a b  c", "a b  c"),
-        (XSS, XSS),  # stored as typed; escaped when shown
-        ("🙂 ok", "🙂 ok"),
-    ],
-)
-def test_a_good_expiry_reason_is_stored_trimmed_on_that_line_in_its_own_column(
-    repos, user, s1, given, kept
-):
-    loan = start(repos, user)
-    line = loans.add_loan_scan(
-        repos, loan, sc(repos, "R1", exp="270101"), expiry_reason=given, today=TODAY
-    )
-    assert line.expiry_reason == kept
-    stored = raw_one(
-        repos.session,
-        "select expiry_reason from document_lines where id = :i",
-        i=line.id,
-    )
-    assert stored == kept
-    assert line.reason is None  # the unlisted-item reason column is separate
-
-
-def test_the_expiry_reason_stays_on_its_own_line_only(repos, user, s1):
-    loan = start(repos, user)
-    a = loans.add_loan_scan(
-        repos, loan, sc(repos, "R1", exp="270101"), expiry_reason="甲", today=TODAY
-    )
-    b = loans.add_loan_scan(
-        repos, loan, sc(repos, "R2", exp="270102"), expiry_reason="乙", today=TODAY
-    )
-    c = loans.add_loan_scan(repos, loan, sc(repos, "R3", exp="300101"), today=TODAY)
-    assert (a.expiry_reason, b.expiry_reason, c.expiry_reason) == ("甲", "乙", None)
-    assert [ln.expiry_reason for ln in loan.lines if ln.source == "prefill"] == [
-        None,
-        None,
-        None,
-    ]
-    loans.submit_loan(repos, loan, user)
-    reasons = {
-        ln.lot: ln.expiry_reason
-        for ln in documents.get_document(repos, loan.id, "loan").lines
-    }
-    assert reasons == {
-        "L1": None,
-        "L2": None,
-        "M1": None,
-        "R1": "甲",
-        "R2": "乙",
-        "R3": None,
-    }
-
-
-def test_a_reason_given_for_a_piece_that_needs_none_is_dropped(repos, user, s1):
-    loan = start(repos, user)
-    line = loans.add_loan_scan(
-        repos, loan, sc(repos, "R1", exp="300101"), expiry_reason="沒必要", today=TODAY
-    )
-    assert line.expiry_reason is None
-    only_mfg = loans.add_loan_scan(
-        repos, loan, sc(repos, "R2", mfg="200101"), expiry_reason="沒必要", today=TODAY
-    )
-    assert only_mfg.expiry_reason is None
-
-
-def test_every_scan_of_a_near_expiry_piece_needs_its_own_reason(repos, user, s1):
-    loan = start(repos, user)
-    loans.add_loan_scan(
-        repos, loan, sc(repos, "R1", exp="270101"), expiry_reason="急件", today=TODAY
-    )
-    with pytest.raises(
-        ExpiryReasonRequired
-    ):  # the same lot again: the reason is not remembered
-        loans.add_loan_scan(repos, loan, sc(repos, "R1", exp="270101"), today=TODAY)
-    assert [ln.lot for ln in loan.lines].count("R1") == 1
-
-
-def test_a_near_expiry_rescan_of_a_prefilled_piece_needs_a_reason_and_keeps_the_prefill_count(
+def test_a_near_expiry_rescan_of_a_prefilled_piece_is_refused_and_confirms_nothing(
     repos, user, master
 ):
     baseline(repos, user, "S9", [("N1", "270101", GTIN), ("N1", "270101", GTIN)])
     loan = start(repos, user, "S9")
-    with pytest.raises(ExpiryReasonRequired):
+    with pytest.raises(ExpiringSoon):
         loans.add_loan_scan(repos, loan, sc(repos, "N1", exp="270101"), today=TODAY)
     assert (loan.lines[0].confirmed_qty, len(loan.lines)) == (0, 1)
-    line = loans.add_loan_scan(
-        repos, loan, sc(repos, "N1", exp="270101"), expiry_reason="急件", today=TODAY
-    )
-    assert (line.id, line.confirmed_qty, line.expiry_reason, len(loan.lines)) == (
-        loan.lines[0].id,
-        1,
-        "急件",
-        1,
-    )
 
 
-def test_prefilled_near_expiry_lines_that_are_not_rescanned_ship_without_a_reason_observation(
+def test_prefilled_near_expiry_lines_that_are_not_rescanned_cannot_be_shipped(
     repos, user, master
 ):
-    """Observation: the rule is on scanning (story 34); what the tray already holds is shipped as it is."""
     baseline(repos, user, "S9", [("N1", "270101", GTIN)])
     loan = start(repos, user, "S9")
-    loans.submit_loan(repos, loan, user)
-    assert tray(repos, H, "S9") == {("A1", "N1"): 1}
-    assert loan.lines[0].expiry_reason is None
+    before = ledger(repos.session)
+    with pytest.raises(ExpiringSoon, match="N1"):
+        loans.submit_loan(repos, loan, user)
+    assert (loan.status, ledger(repos.session)) == ("draft", before)
+    assert tray(repos, H, "S9") == {}
 
 
 def test_the_expiry_check_comes_before_the_unlisted_item_reason_and_before_the_source_check(
@@ -581,41 +442,16 @@ def test_the_expiry_check_comes_before_the_unlisted_item_reason_and_before_the_s
         repos, user, [("LX", None, GTIN)], supplier="天誠倉"
     )  # LX is held only by the other company warehouse
     loan = start(repos, user)
-    with pytest.raises(ExpiryReasonRequired):
+    with pytest.raises(ExpiringSoon):
         loans.add_loan_scan(repos, loan, sc(repos, "LX", exp="270101"), today=TODAY)
-    with pytest.raises(WrongSourceWarehouse):  # with the reason the next rule speaks
-        loans.add_loan_scan(
-            repos,
-            loan,
-            sc(repos, "LX", exp="270101"),
-            expiry_reason="急件",
-            today=TODAY,
-        )
-    with pytest.raises(ExpiryReasonRequired):
+    with pytest.raises(ExpiringSoon):
         loans.add_loan_scan(
             repos, loan, sc(repos, "U1", GTIN3, "270101"), reason="新品", today=TODAY
-        )
-    with pytest.raises(ReasonRequired):
-        loans.add_loan_scan(
-            repos,
-            loan,
-            sc(repos, "U1", GTIN3, "270101"),
-            expiry_reason="急件",
-            today=TODAY,
         )
     assert (
         raw_one(repos.session, "select count(*) from items where code like 'UNREG-%'")
         == 0
     )
-    line = loans.add_loan_scan(
-        repos,
-        loan,
-        sc(repos, "U1", GTIN3, "270101"),
-        reason="新品",
-        expiry_reason="急件",
-        today=TODAY,
-    )
-    assert (line.reason, line.expiry_reason) == ("新品", "急件")
 
 
 def test_a_refused_expiry_scan_changes_nothing_in_the_database(repos, user, s1):
@@ -626,7 +462,7 @@ def test_a_refused_expiry_scan_changes_nothing_in_the_database(repos, user, s1):
         raw_one(repos.session, "select count(*) from document_lines"),
     )
     for _ in range(3):
-        with pytest.raises(ExpiryReasonRequired):
+        with pytest.raises(ExpiringSoon):
             loans.add_loan_scan(repos, loan, sc(repos, "R1", exp="270101"), today=TODAY)
     assert (
         ledger(repos.session),
@@ -779,7 +615,7 @@ def test_a_refused_unlisted_piece_of_an_unknown_gtin_does_not_create_the_placeho
     loan = start(repos, user)
     # a lot of an unlisted GTIN cannot be held elsewhere (its placeholder would exist), so the source rule
     # is only reachable for existing placeholders; here the expiry rule refuses before anything is created
-    with pytest.raises(ExpiryReasonRequired):
+    with pytest.raises(ExpiringSoon):
         loans.add_loan_scan(repos, loan, sc(repos, "UL2", other, "270101"), reason="新品", today=TODAY)
     assert raw_one(repos.session, "select count(*) from items where code = :c", c=f"UNREG-{other}") == 0
 
@@ -1172,23 +1008,14 @@ def test_the_borrowed_line_can_change_quantity_and_be_deleted_and_the_source_fol
     assert tray(repos, H, "S1")[("A1", "L5")] == 2
 
 
-def test_a_borrowed_piece_with_a_near_expiry_needs_the_reason_too_and_keeps_both(
-    repos, user, s1, s2
-):
+def test_a_borrowed_piece_with_a_near_expiry_is_refused_too(repos, user, s1, s2):
     loan = start(repos, user)
-    with pytest.raises(ExpiryReasonRequired):
+    before = lines_state(loan)
+    with pytest.raises(ExpiringSoon):
         loans.add_loan_scan(
             repos, loan, sc(repos, "L5", exp="270101"), source_tray="S2", today=TODAY
         )
-    line = loans.add_loan_scan(
-        repos,
-        loan,
-        sc(repos, "L5", exp="270101"),
-        source_tray="S2",
-        expiry_reason="急件",
-        today=TODAY,
-    )
-    assert (line.source_tray, line.expiry_reason) == ("S2", "急件")
+    assert lines_state(loan) == before
 
 
 def test_borrowing_leaves_the_other_tray_listing_consistent(repos, user, s1, s2):
@@ -1352,13 +1179,6 @@ def test_every_new_draft_write_goes_through_the_document_lock(
         "borrow": lambda: loans.add_loan_scan(
             repos, loan, sc(repos, "L2"), source_tray="S9"
         ),
-        "expiry": lambda: loans.add_loan_scan(
-            repos,
-            loan,
-            sc(repos, "EXP", exp="270101"),
-            expiry_reason="急件",
-            today=TODAY,
-        ),
         "remove": lambda: loans.remove_line(
             repos, next(ln for ln in loan.lines if ln.lot == "M1"), "其他"
         ),
@@ -1387,7 +1207,7 @@ def test_movements_stay_append_only_through_every_loan_rule(repos, user, s1, s2)
     opened = ledger(repos.session)
     loans.remove_line(repos, next(ln for ln in loan.lines if ln.lot == "L2"), "破損")
     loans.add_loan_scan(repos, loan, sc(repos, "L5"), source_tray="S2")
-    with pytest.raises(ExpiryReasonRequired):
+    with pytest.raises(ExpiringSoon):
         loans.add_loan_scan(repos, loan, sc(repos, "EXP", exp="270101"), today=TODAY)
     drafted = ledger(repos.session)
     loans.submit_loan(repos, loan, user)
@@ -1544,60 +1364,28 @@ def form_fields(page, action_suffix, contains=""):
     return html.unescape(action), fields
 
 
-def test_the_http_expiry_prompt_holds_the_scan_then_stores_the_reason(web, repos, s1):
+def test_the_http_near_expiry_scan_is_refused_with_no_way_to_give_a_reason(web, repos, s1):
     path = open_page(web)
     r = post_scan(web, path, lab("NEW", exp="200101"))
-    assert r.status_code == 400 and "效期剩不到一年，請填原因" in r.text
-    assert (
-        'name="expiry_reason"' in r.text
-        and "required" in r.text.split('name="expiry_reason"')[1].split(">")[0]
-    )
-    action, fields = form_fields(r.text, "/scan")
-    assert action == f"{path}/scan" and fields["raw"] == lab("NEW", exp="200101")
+    assert r.status_code == 409 and "不得借出" in r.text
+    assert 'name="expiry_reason"' not in r.text
     assert [ln.lot for ln in doc_of(repos, path).lines] == ["L1", "L2", "M1"]
-    fields["expiry_reason"] = "醫師指定"
-    assert web.post(action, data=fields, follow_redirects=False).status_code == 303
-    page = web.get(path).text
-    assert any("NEW" in row and "效期原因：醫師指定" in row for row in rows_of(page))
 
 
 def test_the_http_default_today_is_taiwan_time(web, repos, s1, freeze):
     path = open_page(web)
     freeze(datetime(2026, 12, 15, 16, 30, tzinfo=timezone.utc))  # 12/16 00:30 in Taiwan
-    assert post_scan(web, path, lab("T1", exp="271215")).status_code == 400
+    assert post_scan(web, path, lab("T1", exp="271215")).status_code == 409
     assert post_scan(web, path, lab("T2", exp="271216")).status_code == 303
     freeze(datetime(2026, 12, 15, 15, 59, tzinfo=timezone.utc))  # 12/15 23:59 in Taiwan
     assert post_scan(web, path, lab("T3", exp="271215")).status_code == 303
 
 
-def test_the_http_expiry_reason_is_escaped_on_every_page_that_shows_it(web, repos, s1):
-    path = open_page(web)
-    assert (
-        post_scan(
-            web,
-            path,
-            lab("NEW", exp="200101"),
-            expiry_reason=XSS + "<script>alert(2)</script>",
-        ).status_code
-        == 303
-    )
-    for url in (path,):
-        page = web.get(url).text
-        assert (
-            "<img src=x" not in page
-            and "<script>alert" not in page
-            and "&lt;img src=x" in page
-        )
-    web.post(f"{path}/submit", follow_redirects=False)
-    page = web.get(path).text
-    assert "<img src=x" not in page and "&lt;img" in page
-
-
-def test_the_http_expiry_prompt_escapes_the_echoed_scan(web, repos, s1):
+def test_the_http_near_expiry_refusal_escapes_the_echoed_input(web, repos, s1):
     path = open_page(web)
     raw = f'(01){GTIN}(10)<b>x"(17)200101'
     r = post_scan(web, path, raw, source_tray=XSS)
-    assert r.status_code == 400 and "<b>x" not in r.text and "<img src=x" not in r.text
+    assert r.status_code in (400, 409) and "<b>x" not in r.text and "<img src=x" not in r.text
 
 
 def test_the_http_wrong_source_is_a_409_with_the_exact_sentence_and_changes_nothing(
@@ -1889,14 +1677,9 @@ def test_the_http_kitchen_sink_loan_expiry_removal_borrowing_and_a_refused_sourc
     )  # confirm one L1
     assert (
         post_scan(web, path, lab("L5", exp="200101"), source_tray="S2").status_code
-        == 400
-    )  # needs a reason
-    assert (
-        post_scan(
-            web, path, lab("L5", exp="200101"), source_tray="S2", expiry_reason="急件"
-        ).status_code
-        == 303
-    )
+        == 409
+    )  # expiring: never lent
+    assert post_scan(web, path, lab("L5", exp="490101"), source_tray="S2").status_code == 303
     assert (
         post_scan(web, path, lab("LFAR")).status_code == 409
     )  # held by the other company warehouse
@@ -1948,7 +1731,7 @@ def test_inbound_and_baseline_pages_have_no_loan_fields_and_refuse_them(web, rep
         and "/remove" not in page
         and "此盤比上次出貨少了" not in page
     )
-    for field in ({"source_tray": "S2"}, {"expiry_reason": "x"}):
+    for field in ({"source_tray": "S2"},):
         r = web.post(
             f"{inbound_path}/scan",
             data={"raw": lab("L1"), **field},
@@ -2065,23 +1848,16 @@ def test_a_fresh_upgrade_matches_the_models_for_every_table(tmp_path):
 
 
 def test_the_migrated_schema_runs_the_whole_loan_rule_flow(tmp_path, filedb):
-    """The file database of the race tests is built by `alembic upgrade head`: use it end to end, with the new column."""
-    from sqlalchemy import select
-
-    from app.models import DocumentLine
-
+    """The file database of the race tests is built by `alembic upgrade head`: use it end to end."""
     with filedb.maker() as s:
         repos = Repositories(s)
         user = s.get(User, filedb.user_id)
         baseline(repos, user, "S1", ["L1", "L1"])
         loan = start(repos, user)
-        line = loans.add_loan_scan(
-            repos, loan, sc(repos, "N", exp="270101"), expiry_reason="急件", today=TODAY
-        )
+        loans.add_loan_scan(repos, loan, sc(repos, "N", exp="490101"), today=TODAY)
         loans.remove_line(repos, loan.lines[0], "破損")
         loans.submit_loan(repos, loan, user)
-        stored = s.scalars(select(DocumentLine).where(DocumentLine.id == line.id)).one()
-        assert stored.expiry_reason == "急件"
+        assert loan.status == "submitted"
 
 
 # ==================================================================================== concurrency (file-backed SQLite)
@@ -2202,11 +1978,11 @@ def test_removals_scans_borrowing_and_submits_all_at_once_never_500_and_lines_eq
         (f"{base}/scan", {"raw": lab("L5"), "source_tray": "S2"}),
         (f"{base}/scan", {"raw": lab("L5"), "source_tray": "S2"}),
         (f"{base}/scan", {"raw": lab("L5"), "source_tray": "S2"}),
-        (f"{base}/scan", {"raw": lab("NX", exp="200101"), "expiry_reason": "急件"}),
+        (f"{base}/scan", {"raw": lab("NX", exp="490101")}),
         (
             f"{base}/scan",
             {"raw": lab("NX2", exp="200101")},
-        ),  # no reason: always a 400, or 409 once submitted
+        ),  # expiring: always a 409
         (f"{base}/scan", {"raw": lab("LFAR")}),  # held elsewhere: always a 409
         (
             f"{base}/scan",
@@ -2218,7 +1994,7 @@ def test_removals_scans_borrowing_and_submits_all_at_once_never_500_and_lines_eq
     codes = run_posts(filedb, jobs)
     assert_clean(codes)
     assert codes[10:].count(303) == 1 and sorted(codes[10:]) == [303, 409]
-    assert codes[7] in (400, 409) and codes[8] == 409 and codes[9] in (400, 409)
+    assert codes[7] == 409 and codes[8] == 409 and codes[9] in (400, 409)
     status, lines, moves = load_loan(filedb, loan_id)
     assert status == "submitted"
     assert_lines_equal_movements(lines, moves)
@@ -2226,7 +2002,6 @@ def test_removals_scans_borrowing_and_submits_all_at_once_never_500_and_lines_eq
     assert len(borrowed) == codes[3:6].count(303)
     assert [ln[1] for ln in lines if ln[1] == "NX"] == ["NX"] * codes[6:7].count(303)
     assert sum(1 for ln in lines if ln[6]) == codes[0:3].count(303)
-    assert all(ln[8] == "急件" for ln in lines if ln[1] == "NX")
     with filedb.maker() as s:
         repos = Repositories(s)
         assert sum(b.qty for b in inventory.tray_content(repos, CO, "S2")) == 3 - len(
@@ -2356,45 +2131,6 @@ def test_the_panel_search_round_trip_keeps_the_source_tray(web, repos, unbound_a
     web.post(f"{path}/submit", follow_redirects=False)
     assert tray(repos, CO, "S2") == {}
     assert tray(repos, H, "S1")[("A2", "LQ")] == 1
-
-
-def test_bind_then_expiry_prompt_chain_keeps_the_source_tray(web, repos, unbound_a2):
-    path = open_page(web)
-    raw = lab("LQ", GTIN2, "200101")
-    r = post_scan(web, path, raw, source_tray="S2")
-    assert "新的條碼：請綁定品項" in r.text  # the unbound GTIN comes first
-    action, f = form_fields(r.text, "/bind", 'value="A2"')
-    assert f["source_tray"] == "S2"
-    r = web.post(action, data=f, follow_redirects=False)  # bound now; the expiry rule speaks
-    assert r.status_code == 400 and "效期剩不到一年，請填原因" in r.text
-    action, f = form_fields(r.text, "/scan")
-    assert f["source_tray"] == "S2" and f["raw"] == raw
-    f["expiry_reason"] = "急件"
-    assert web.post(action, data=f, follow_redirects=False).status_code == 303
-    added = doc_of(repos, path).lines[-1]
-    assert (added.item_code, added.source_tray, added.expiry_reason) == ("A2", "S2", "急件")
-    web.post(f"{path}/submit", follow_redirects=False)
-    assert lot_total(repos, CO, "A2", "LQ") == 0  # the piece came from S2, not from loose stock
-    assert loose(repos) == {}
-
-
-def test_unlisted_then_expiry_chain_keeps_the_source_tray(web, repos, user, s1):
-    other = documents.create_baseline(repos, CO, "S2", user)
-    documents.add_line(repos, other, sc(repos, "UL", GTIN3, "200101"), reason="新品尚未建檔")
-    documents.submit_simple(repos, other, user)
-    path = open_page(web)
-    raw = lab("UL", GTIN3, "200101")
-    r = post_scan(web, path, raw, source_tray="S2")
-    action, f = form_fields(r.text, "/unregistered")
-    f["reason"] = "新品尚未建檔"
-    r = web.post(action, data=f, follow_redirects=False)
-    assert r.status_code == 400 and "效期剩不到一年，請填原因" in r.text
-    action, f = form_fields(r.text, "/unregistered")
-    assert f["source_tray"] == "S2" and f["reason"] == "新品尚未建檔"
-    f["expiry_reason"] = "急件"
-    assert web.post(action, data=f, follow_redirects=False).status_code == 303
-    added = doc_of(repos, path).lines[-1]
-    assert (added.source_tray, added.reason, added.expiry_reason) == ("S2", "新品尚未建檔", "急件")
 
 
 def test_an_own_tray_source_through_the_panel_is_refused_and_keeps_the_panel_state(web, repos, unbound_a2):

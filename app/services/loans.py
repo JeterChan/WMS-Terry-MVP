@@ -5,12 +5,11 @@ from datetime import date, datetime, timedelta, timezone
 from app.models import Document, DocumentLine, User, utcnow
 from app.repositories import LotBalance, Repositories
 from app.services import documents, inventory
-from app.services.reasons import clean_reason
 from app.services.catalog import ScanResult
 from app.services.errors import (
     AlreadySubmitted,
     EmptyDocument,
-    ExpiryReasonRequired,
+    ExpiringSoon,
     InvalidInput,
     TrayAtHospital,
     WrongSourceWarehouse,
@@ -109,25 +108,20 @@ def add_loan_scan(
     scan: ScanResult,
     *,
     reason: str | None = None,
-    expiry_reason: str | None = None,
     source_tray: str | None = None,
     today: date | None = None,
 ) -> DocumentLine:
     """Take one scanned piece into a loan.
 
-    A piece expiring within a year is only taken with an `expiry_reason`, which stays on the line.
+    A piece expiring within a year is refused.
     A piece of a prefilled item+lot that is not fully confirmed yet only raises that line's
     confirmed count; anything else becomes a new line taken from loose stock, or, with a
     `source_tray`, from that other 出貨盤 of the same company warehouse (cross-tray borrowing).
     """
     _require_draft(loan)
     source_tray = _clean_source_tray(loan, source_tray)
-    expiry_reason = clean_reason(expiry_reason)
     if expiry_warning(scan.data.exp_date, today or taipei_today()):
-        if expiry_reason is None:
-            raise ExpiryReasonRequired("效期剩不到一年，請填原因")
-    else:
-        expiry_reason = None
+        raise ExpiringSoon("效期剩不到一年，不得借出，請換貨")
     item_code = documents.scan_item(repos, scan, reason).code
     documents.lock_draft(repos, loan)  # a confirmation counts only while the loan is a draft
     if source_tray is None:  # a borrowed piece is always an addition, never a confirmation
@@ -138,14 +132,10 @@ def add_loan_scan(
                 and (line.item_code, line.lot) == (item_code, scan.data.lot)
                 and repos.documents.confirm_one(line)
             ):
-                if expiry_reason is not None:
-                    line.expiry_reason = expiry_reason
                 repos.commit()
                 return line
     _refuse_if_held_elsewhere(repos, loan, item_code, scan.data.lot)
-    return documents.add_line(
-        repos, loan, scan, reason=reason, expiry_reason=expiry_reason, source_tray=source_tray
-    )
+    return documents.add_line(repos, loan, scan, reason=reason, source_tray=source_tray)
 
 
 def remove_line(repos: Repositories, line: DocumentLine, reason: str | None) -> None:
@@ -170,8 +160,21 @@ def remove_line(repos: Repositories, line: DocumentLine, reason: str | None) -> 
     repos.commit()
 
 
-def submit_loan(repos: Repositories, loan: Document, user: User) -> None:
-    """Lock the loan and move every line from the company warehouse to the hospital warehouse."""
+def _refuse_if_expiring(loan: Document, today: date) -> None:
+    expiring = [
+        f"{line.item_code} 批號 {line.lot or '（無）'}（效期 {line.exp_date}）"
+        for line in loan.lines
+        if not line.removed and expiry_warning(line.exp_date, today)
+    ]
+    if expiring:
+        raise ExpiringSoon("效期剩不到一年，不得借出，請先移出或刪除：" + "、".join(expiring))
+
+
+def submit_loan(repos: Repositories, loan: Document, user: User, *, today: date | None = None) -> None:
+    """Lock the loan and move every line from the company warehouse to the hospital warehouse.
+
+    Refused while any line still being shipped expires within a year, however it got onto the loan.
+    """
     if loan.kind != "loan":
         raise InvalidInput(f"不支援送出 {loan.kind} 單據")
     _require_draft(loan)
@@ -186,9 +189,10 @@ def submit_loan(repos: Repositories, loan: Document, user: User) -> None:
         if all(line.removed for line in loan.lines):
             raise EmptyDocument("單據沒有任何要出貨的行，不能送出")
         _refuse_if_at_hospital(repos, loan.tray_no)
+        _refuse_if_expiring(loan, today or taipei_today())
         if not repos.documents.mark_submitted(loan, utcnow()):
             raise AlreadySubmitted("單據已送出")
-    except (TrayAtHospital, AlreadySubmitted, EmptyDocument):
+    except (TrayAtHospital, AlreadySubmitted, EmptyDocument, ExpiringSoon):
         repos.rollback()  # let go of the locks; nothing was written
         raise
     inventory.post(
