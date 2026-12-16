@@ -1,5 +1,7 @@
 # Test plan: ticket #7「借出規則」 (spec #1)
 
+> **規則變更（2026-12-16，倉管確認）**：效期剩不到一年的材料**絕對不能借出**。掃描直接拒絕、不再接受原因；帶入行在送出時擋下，需先「移出此件」。本文件中「填原因即可加入」與「帶入行不檢查」的敘述是舊行為。`document_lines.expiry_reason` 欄位保留但不再寫入。
+
 Independent verification of branch `feat/07-loan-rules` (implementation commits 88ea95d, 69f16c9, 157d519, 4e17f64, 9f86e41, 8541306, 1e3b38f, c6e7d10; fix 2235887 for the defect found in the first pass, re-verified). U = Unit (service-level on in-memory SQLite, HTTP-level via TestClient, migration and race tests on migrated SQLite files with one session per thread), E = E2E (real uvicorn + migrated SQLite file + headless Chromium via Playwright, `pytest -m e2e`).
 "Existing" = implementer's tests (`tests/test_svc_loans.py`, `test_web_loans.py`, `test_loan_rule_races.py`, `tests/e2e/test_ticket07_e2e.py::test_expiry_prompt_remove_and_borrowing_in_one_loan`); "V" = `tests/verification/test_ticket07_unit.py`; "E2E" = the verification cases appended to `tests/e2e/test_ticket07_e2e.py`.
 The scanner gun is emulated as keyboard wedge: characters typed into the focused input, then Enter. The real GTIN `04719886972191` is used throughout; "today" in the browser is the real Taiwan date, in unit tests it is passed in or frozen.

@@ -21,7 +21,7 @@ from app.services import catalog, documents, inventory
 from app.services.errors import (
     AlreadySubmitted,
     EmptyDocument,
-    ExpiryReasonRequired,
+    ExpiringSoon,
     GtinConflict,
     InvalidInput,
     NotFound,
@@ -46,6 +46,7 @@ STATUS = {
     GtinConflict: 409,
     TrayAtHospital: 409,
     WrongSourceWarehouse: 409,
+    ExpiringSoon: 409,
 }
 HANDLED = tuple(STATUS)
 
@@ -62,7 +63,7 @@ class Flow:
     # How the kind takes a scan in and submits; plain lines and submit_simple when left out.
     add_scan: Callable | None = None  # (repos, doc, scan_result, *, reason=None) -> line
     submit: Callable | None = None  # (repos, doc, user) -> None
-    # Kinds with loan rules take `expiry_reason` and `source_tray` options on a scan.
+    # Kinds with loan rules take the `source_tray` option on a scan.
     scan_options: bool = False
     # Extra template variables for the document page: (repos, doc) -> dict.
     page_extras: Callable | None = None
@@ -80,12 +81,11 @@ def detail_page(
     pending: str = "",
     q: str = "",
     reason: str = "",
-    expiry_raw: str = "",
     source_tray: str = "",
 ):
     """The document page; with `pending` it also shows the bind / unregistered panel for that scan.
 
-    `expiry_raw` is a scan waiting for its expiry reason; `source_tray` is kept in the scan form.
+    `source_tray` is kept in the scan form.
     """
     pending_scan = None
     if pending:
@@ -94,12 +94,6 @@ def detail_page(
             pending_scan = resolved if resolved.item is None else None
         except GS1Error as e:
             error = error or str(e)
-    expiry_scan = None
-    if expiry_raw:
-        try:
-            expiry_scan = catalog.resolve_scan(repos, expiry_raw)
-        except GS1Error:
-            expiry_raw = ""
     return templates.TemplateResponse(
         request,
         "documents/detail.html",
@@ -114,8 +108,6 @@ def detail_page(
             "pending_scan": pending_scan,
             "q": q,
             "reason": reason,
-            "expiry_raw": expiry_raw,
-            "expiry_scan": expiry_scan,
             "source_tray": source_tray,
             "items": catalog.search_items(repos, q, limit=BIND_RESULT_LIMIT) if pending_scan else [],
         },
@@ -132,17 +124,16 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
     def back(doc: Document) -> RedirectResponse:
         return RedirectResponse(f"{prefix}/{doc.id}", status_code=303)
 
-    def options(expiry_reason: str, source_tray: str) -> dict:
+    def options(source_tray: str) -> dict:
         """The loan-rule fields of a scan form, as keyword arguments for the kind's add_scan."""
-        given = {"expiry_reason": expiry_reason, "source_tray": source_tray}
-        given = {name: value for name, value in given.items() if value != ""}
-        if given and not flow.scan_options:
-            raise InvalidInput("此單據不支援效期原因或來源出貨盤")
-        return given
+        if source_tray == "":
+            return {}
+        if not flow.scan_options:
+            raise InvalidInput("此單據不支援來源出貨盤")
+        return {"source_tray": source_tray}
 
-    def refuse(request, repos, user, doc, e, raw, source_tray, *, reason="", pending=""):
-        """The page after a refused scan; one waiting for its expiry reason gets that panel, not the bind panel."""
-        waiting = isinstance(e, ExpiryReasonRequired)
+    def refuse(request, repos, user, doc, e, source_tray, *, reason="", pending=""):
+        """The page after a refused scan."""
         return detail_page(
             request,
             repos,
@@ -151,9 +142,8 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
             doc,
             status_code=status_of(e),
             error=str(e),
-            pending="" if waiting else pending,
+            pending=pending,
             reason=reason,
-            expiry_raw=raw if waiting else "",
             source_tray=source_tray,
         )
 
@@ -176,7 +166,6 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
         request: Request,
         doc_id: DocId,
         raw: str = Form(""),
-        expiry_reason: str = Form(""),
         source_tray: str = Form(""),
         user: User = Depends(current_user),
         session: Session = Depends(get_session),
@@ -184,13 +173,13 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
         repos = Repositories(session)
         doc = documents.get_document(repos, doc_id, kind)
         try:
-            opts = options(expiry_reason, source_tray)
+            opts = options(source_tray)
             result = catalog.resolve_scan(repos, raw)
             if result.item is None:  # first time this GTIN is seen: bind it or register it as unlisted
                 return detail_page(request, repos, user, flow, doc, pending=raw, source_tray=source_tray)
             add_scan(repos, doc, result, **opts)
         except HANDLED as e:
-            return refuse(request, repos, user, doc, e, raw, source_tray)
+            return refuse(request, repos, user, doc, e, source_tray)
         return back(doc)
 
     @router.post(prefix + "/{doc_id}/bind")
@@ -199,7 +188,6 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
         doc_id: DocId,
         raw: str = Form(""),
         item_code: str = Form(""),
-        expiry_reason: str = Form(""),
         source_tray: str = Form(""),
         user: User = Depends(current_user),
         session: Session = Depends(get_session),
@@ -207,12 +195,12 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
         repos = Repositories(session)
         doc = documents.get_document(repos, doc_id, kind)
         try:
-            opts = options(expiry_reason, source_tray)
+            opts = options(source_tray)
             documents.bind_and_add_line(
                 repos, doc, raw, item_code, user, add=lambda r, d, scan: add_scan(r, d, scan, **opts)
             )
         except HANDLED as e:
-            return refuse(request, repos, user, doc, e, raw, source_tray, pending=raw)
+            return refuse(request, repos, user, doc, e, source_tray, pending=raw)
         return back(doc)
 
     @router.post(prefix + "/{doc_id}/unregistered")
@@ -221,7 +209,6 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
         doc_id: DocId,
         raw: str = Form(""),
         reason: str = Form(""),
-        expiry_reason: str = Form(""),
         source_tray: str = Form(""),
         user: User = Depends(current_user),
         session: Session = Depends(get_session),
@@ -229,10 +216,10 @@ def add_document_routes(router: APIRouter, flow: Flow) -> None:
         repos = Repositories(session)
         doc = documents.get_document(repos, doc_id, kind)
         try:
-            opts = options(expiry_reason, source_tray)
+            opts = options(source_tray)
             add_scan(repos, doc, catalog.resolve_scan(repos, raw), reason=reason, **opts)
         except HANDLED as e:
-            return refuse(request, repos, user, doc, e, raw, source_tray, reason=reason, pending=raw)
+            return refuse(request, repos, user, doc, e, source_tray, reason=reason, pending=raw)
         return back(doc)
 
     @router.post(prefix + "/{doc_id}/lines/{line_id}/qty")
