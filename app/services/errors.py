@@ -22,8 +22,8 @@ class ReasonRequired(ValueError):
     """The operation needs a non-empty reason (message is shown to the user)."""
 
 
-class ExpiryReasonRequired(ReasonRequired):
-    """The scanned piece expires within a year; it can only go out with a reason (message is shown)."""
+class ExpiringSoon(ValueError):
+    """A piece expiring within a year cannot be loaned out (message is shown)."""
 
 
 class WrongSourceWarehouse(ValueError):
