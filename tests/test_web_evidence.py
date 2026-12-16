@@ -300,3 +300,52 @@ def test_the_export_holds_no_password_hash_or_session_data(logged_in_client, use
 def test_the_export_file_name_is_dated_in_taiwan_time():
     assert evidence.export_filename(datetime(2026, 12, 15, 20, 0, tzinfo=timezone.utc)) == "poc-export-20261216.xlsx"
     assert evidence.export_filename(datetime(2026, 12, 15, 15, 59, tzinfo=timezone.utc)) == "poc-export-20261215.xlsx"
+
+
+def test_a_burst_of_requests_on_a_tiny_connection_pool_neither_waits_on_itself_nor_loses_entries(tmp_path):
+    """The log is written after the page's own connection is released, so a burst cannot deadlock on the pool."""
+    import threading
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session, sessionmaker
+    from sqlalchemy.pool import QueuePool
+
+    from app.config import Settings
+    from app.db import Base, get_session
+    from app.main import create_app
+    from app.repositories import Repositories
+    from app.seed import seed_warehouses
+    from app.services.accounts import create_user
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path}/pool.db", poolclass=QueuePool, pool_size=2, max_overflow=0, pool_timeout=5,
+        connect_args={"check_same_thread": False, "timeout": 20},
+    )
+    Base.metadata.create_all(engine)
+    maker = sessionmaker(engine)
+    with maker() as s:
+        seed_warehouses(s)
+        create_user(Repositories(s), "alice", "Alice", "pw")
+    app = create_app(Settings(secret_key="test-secret", database_url="sqlite://", photo_dir=str(tmp_path / "p")))
+
+    def provide():
+        with maker() as s:
+            yield s
+
+    app.dependency_overrides[get_session] = provide
+    base = TestClient(app, headers={"Origin": "http://testserver"})
+    assert base.post("/login", data={"username": "alice", "password": "pw"}, follow_redirects=False).status_code == 303
+    cookie = base.cookies.get("session")
+    codes = []
+
+    def visit():
+        c = TestClient(app, headers={"Origin": "http://testserver"})
+        c.cookies.set("session", cookie)
+        codes.append(c.get("/", follow_redirects=False).status_code)
+
+    threads = [threading.Thread(target=visit) for _ in range(8)]
+    [t.start() for t in threads]
+    [t.join(60) for t in threads]
+    assert codes == [200] * 8
+    with maker() as s:
+        assert len(Repositories(s).activity.list_activity()) == 8

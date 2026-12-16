@@ -22,7 +22,7 @@ from app.web import (
     tray_routes,
     warehouse_routes,
 )
-from app.web.activity import log_activity
+from app.web.activity import ActivityMiddleware
 from app.web.templating import templates
 
 BASE_DIR = Path(__file__).parent
@@ -58,8 +58,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="批號追蹤 PoC")
     app.state.photo_store = get_photo_store(settings)
     app.middleware("http")(check_origin)
-    app.middleware("http")(log_activity)  # outside check_origin, so refused requests are logged too
     app.add_exception_handler(NotFound, not_found_page)
+    app.add_middleware(ActivityMiddleware)  # outside check_origin (refusals are logged too), inside the session
     app.add_middleware(
         SessionMiddleware,
         secret_key=settings.secret_key,
