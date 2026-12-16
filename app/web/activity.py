@@ -13,8 +13,9 @@ from app.services import evidence
 
 logger = logging.getLogger(__name__)
 
-# Served to anyone with the page or to a logged-in user as bytes: no evidence in knowing they were fetched.
-EXCLUDED_PREFIXES = ("/static", "/photos")
+# Served to anyone with the page or to a logged-in user as bytes (or polled by the host's health check):
+# no evidence in knowing they were fetched.
+EXCLUDED_PREFIXES = ("/static", "/photos", "/healthz")
 
 
 def is_excluded(path: str) -> bool:

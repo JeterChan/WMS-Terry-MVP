@@ -19,6 +19,7 @@ from app.web import (
     exchange_routes,
     export_routes,
     feedback_routes,
+    health_routes,
     inbound_routes,
     items_routes,
     loan_routes,
@@ -91,6 +92,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         https_only=prod,
     )
     app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+    app.include_router(health_routes.router)
     app.include_router(auth_routes.router)
     app.include_router(items_routes.router)
     app.include_router(inbound_routes.router)
