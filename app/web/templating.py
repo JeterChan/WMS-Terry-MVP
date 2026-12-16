@@ -34,3 +34,7 @@ def taipei(moment: datetime) -> str:
 
 
 templates.env.filters["taipei"] = taipei
+
+
+# Every reserved character is percent-encoded (including "/"), for a value carried inside a query string.
+templates.env.filters["quote_all"] = lambda value: quote(str(value), safe="")

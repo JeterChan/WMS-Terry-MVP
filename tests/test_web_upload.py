@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from app.services.errors import InvalidInput, PhotoTooLarge
-from app.web.upload import MAX_FILES_PER_REQUEST, MAX_REQUEST_BYTES, read_photo_files
+from app.web.upload import MAX_FIELD_BYTES, MAX_FILES_PER_REQUEST, MAX_REQUEST_BYTES, read_photo_files, read_upload
 
 BOUNDARY = "xBoUnDaRyx"
 CT = f"multipart/form-data; boundary={BOUNDARY}"
@@ -138,3 +138,51 @@ def test_a_body_cut_before_its_closing_boundary_is_refused(tail):
 def test_the_closing_boundary_may_be_followed_by_a_trailing_newline():
     raw = body(part("a.jpg", b"AAAA")) + b"\r\n"
     assert read(raw)[0] == [b"AAAA"]
+
+
+# ---- a form with a few small text fields next to the photos (the feedback form) -------------------
+
+
+def read_form(raw: bytes, fields=("screen", "text"), content_type=CT, chunk=64 * 1024):
+    stream = Chunks(raw, chunk)
+    return run(read_upload(content_type, len(raw), stream, fields)), stream
+
+
+def test_reads_the_named_text_fields_and_the_photos_whatever_the_chunking():
+    raw = body(
+        part(None, "/loans/1".encode(), name="screen"),
+        part(None, "冠亞暫存倉 不符".encode(), name="text"),
+        part("a.jpg", b"AAAA" * 10),
+        part(None, b"x", name="ignored"),
+    )
+    for chunk in (1, 5, 64 * 1024):
+        upload, _ = read_form(raw, chunk=chunk)
+        assert upload.fields == {"screen": "/loans/1", "text": "冠亞暫存倉 不符"}
+        assert upload.files == [b"AAAA" * 10]
+
+
+def test_a_missing_field_is_simply_absent_and_an_unchosen_photo_is_no_file():
+    upload, _ = read_form(body(part(None, b"hi", name="text"), part("", b"")))
+    assert upload.fields == {"text": "hi"} and upload.files == []
+
+
+def test_a_text_field_over_the_cap_is_refused_while_it_arrives():
+    raw = body(part(None, b"x" * (MAX_FIELD_BYTES + 1), name="text"))
+    with pytest.raises(InvalidInput):
+        read_form(raw, chunk=1024)
+
+
+def test_a_text_field_that_is_not_utf8_is_refused():
+    with pytest.raises(InvalidInput):
+        read_form(body(part(None, b"\xff\xfe\xfa", name="text")))
+
+
+def test_a_field_sent_twice_is_refused():
+    with pytest.raises(InvalidInput):
+        read_form(body(part(None, b"a", name="text"), part(None, b"b", name="text")))
+
+
+def test_a_file_sent_in_a_text_field_is_not_read_as_text():
+    # a part that carries a file name is a file, whatever its field name
+    upload, _ = read_form(body(part("t.txt", b"hello", name="text")))
+    assert upload.fields == {} and upload.files == []
