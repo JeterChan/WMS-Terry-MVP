@@ -982,7 +982,7 @@ def test_catalog_data_operations_take_repos_first_and_parser_is_pure():
         )
         assert first.name == "repos", name
     params = list(inspect.signature(catalog.parse_ec_report).parameters)
-    assert params == ["data", "filename"]  # pure function: no repos, no I/O
+    assert params == ["data", "filename", "require_warehouses"]  # pure function (flag added by ticket #11): no repos, no I/O
 
 
 def test_items_repo_is_the_only_place_that_queries_items():

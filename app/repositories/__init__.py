@@ -6,7 +6,7 @@ from app.repositories.export import ExportRepo
 from app.repositories.gtins import GtinRepo
 from app.repositories.items import ItemRepo
 from app.repositories.photos import PhotoRepo
-from app.repositories.movements import ANY_TRAY, AnyTray, LotBalance, MovementRepo, TrayLocation
+from app.repositories.movements import ANY_TRAY, AnyTray, LotBalance, MovementRepo, TrayLocation, WarehouseItemTotal
 from app.repositories.users import UserRepo
 from app.repositories.warehouses import WarehouseRepo
 
@@ -37,4 +37,4 @@ class Repositories:
         self.session.rollback()
 
 
-__all__ = ["ANY_TRAY", "AnyTray", "LotBalance", "Repositories", "TrayLocation"]
+__all__ = ["ANY_TRAY", "AnyTray", "LotBalance", "Repositories", "TrayLocation", "WarehouseItemTotal"]
