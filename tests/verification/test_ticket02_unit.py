@@ -195,6 +195,9 @@ def test_env_var_prod_without_secret_refuses_to_start(monkeypatch):
 def test_env_var_prod_with_strong_secret_starts(monkeypatch):
     monkeypatch.setenv("ENV", "prod")
     monkeypatch.setenv("SECRET_KEY", "k" * 40)
+    monkeypatch.setenv("PHOTO_BACKEND", "supabase")
+    monkeypatch.setenv("SUPABASE_URL", "https://x.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", "k")
     create_app(Settings(_env_file=None))
 
 
@@ -224,7 +227,9 @@ def test_dev_session_cookie_flags(app, session):
 
 
 def test_prod_session_cookie_is_secure(session):
-    prod = create_app(Settings(env="prod", secret_key="p" * 40, database_url="sqlite://"))
+    prod = create_app(
+        Settings(env="prod", secret_key="p" * 40, database_url="sqlite://", photo_backend="supabase", supabase_url="https://x.supabase.co", supabase_service_key="k")
+    )
     r = _login_response(prod, session, scheme="https")
     cookie = r.headers["set-cookie"].lower()
     assert "secure" in cookie and "samesite=lax" in cookie and "max-age=43200" in cookie and "httponly" in cookie

@@ -58,3 +58,7 @@ class ReturnExists(ValueError):
 
 class NotSubmitted(ValueError):
     """The document is still a draft, so what it would produce (such as a replenishment list) does not exist yet."""
+
+
+class PhotoTooLarge(ValueError):
+    """An uploaded photo is over the size limit (message is shown to the user)."""

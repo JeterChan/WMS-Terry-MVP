@@ -87,6 +87,10 @@
 <p>{{ "出貨盤目前沒有內容，請掃描要出貨的材料。" if doc.kind == "loan" else "尚未掃描任何材料。" }}</p>
 {% endif %}
 
+{% if flow.photos %}
+{% with photo_list = photos, section_id = "loan-photos", section_title = "整盤照片", upload_to = (base ~ "/photos") if doc.status == "draft" else "" %}{% include "_photos.html" %}{% endwith %}
+{% endif %}
+
 {% if doc.status == "draft" %}
 <form method="post" action="{{ base }}/submit"><p><button type="submit">送出</button></p></form>
 {% else %}

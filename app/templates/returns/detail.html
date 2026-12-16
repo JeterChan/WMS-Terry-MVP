@@ -1,5 +1,10 @@
 {% extends "base.html" %}
 {% block title %}{{ doc.number }} - 批號追蹤 PoC{% endblock %}
+{% block head %}<style>
+  main { max-width: 96rem; }
+  .compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; align-items: start; }
+  .compare > * { min-width: 0; }
+</style>{% endblock %}
 {% block content %}
 {% set base = "/returns/" ~ doc.id %}
 <h1>{{ doc.number }}　{{ "已送出" if doc.status == "submitted" else "草稿" }}</h1>
@@ -9,6 +14,14 @@
 <p class="error">需要實物核對：{{ doc.physical_check_reason }}</p>
 {% endif %}
 
+<div class="compare">
+<div>
+{% with photo_list = loan_photos, section_id = "loan-photos", section_title = "借出照片（" ~ loan.number ~ "）", upload_to = "" %}{% include "_photos.html" %}{% endwith %}
+</div>
+<div>
+{% with photo_list = return_photos, section_id = "return-photos", section_title = "退回照片", upload_to = (base ~ "/photos") if doc.status == "draft" else "" %}{% include "_photos.html" %}{% endwith %}
+</div>
+<div>
 <h2>出貨內容</h2>
 {% if doc.status == "draft" %}
 <p>下表是借出時實際送到醫院的內容；逐行填入醫院用掉的件數（0 到借出件數），沒用掉的會回到公司倉庫的同一個出貨盤。</p>
@@ -34,6 +47,8 @@
     {% endfor %}
   </tbody>
 </table>
+</div>
+</div>
 
 {% if doc.status == "draft" %}
 <section>

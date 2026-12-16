@@ -7,6 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import Settings
+from app.photos import get_photo_store
 from app.services.errors import NotFound
 from app.web import (
     auth_routes,
@@ -14,6 +15,7 @@ from app.web import (
     inbound_routes,
     items_routes,
     loan_routes,
+    photo_routes,
     return_routes,
     tray_routes,
     warehouse_routes,
@@ -48,7 +50,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     prod = settings.env == "prod"
     if prod and (settings.secret_key == "dev" or len(settings.secret_key) < 32):
         raise RuntimeError("In prod, SECRET_KEY must be set to a random value of at least 32 characters")
+    if prod and settings.photo_backend == "local":
+        raise RuntimeError("In prod, PHOTO_BACKEND must be supabase (the local disk does not survive a deploy)")
     app = FastAPI(title="批號追蹤 PoC")
+    app.state.photo_store = get_photo_store(settings)
     app.middleware("http")(check_origin)
     app.add_exception_handler(NotFound, not_found_page)
     app.add_middleware(
@@ -65,6 +70,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(baseline_routes.router)
     app.include_router(loan_routes.router)
     app.include_router(return_routes.router)
+    app.include_router(photo_routes.router)
     app.include_router(warehouse_routes.router)
     app.include_router(tray_routes.router)
     return app

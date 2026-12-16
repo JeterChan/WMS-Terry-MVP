@@ -17,7 +17,7 @@ from app.db import get_session
 from app.gs1 import GS1Error
 from app.models import Document, User
 from app.repositories import Repositories
-from app.services import catalog, documents, inventory
+from app.services import catalog, documents, inventory, photos
 from app.services.errors import (
     AlreadySubmitted,
     EmptyDocument,
@@ -71,6 +71,8 @@ class Flow:
     scan_options: bool = False
     # Extra template variables for the document page: (repos, doc) -> dict.
     page_extras: Callable | None = None
+    # The page shows (and, on a draft, takes) photos.
+    photos: bool = False
 
 
 def detail_page(
@@ -113,6 +115,7 @@ def detail_page(
             "q": q,
             "reason": reason,
             "source_tray": source_tray,
+            "photos": photos.photo_views(repos, request.app.state.photo_store, doc) if flow.photos else [],
             "items": catalog.search_items(repos, q, limit=BIND_RESULT_LIMIT) if pending_scan else [],
         },
         status_code=status_code,

@@ -8,6 +8,7 @@ from app.models import Document, User
 from app.repositories import Repositories
 from app.services import documents, inventory, loans
 from app.web.document_flow import HANDLED, DocId, Flow, LineId, add_document_routes, detail_page, status_of
+from app.web.photo_routes import add_photo_upload_route
 from app.web.templating import templates
 
 router = APIRouter()
@@ -29,6 +30,7 @@ FLOW = Flow(
     submit=loans.submit_loan,
     scan_options=True,
     page_extras=_page_extras,
+    photos=True,
 )
 
 
@@ -96,4 +98,9 @@ def remove_line(
     return RedirectResponse(f"/loans/{doc.id}", status_code=303)
 
 
+def _refuse_photos(request, repos, user, doc, status_code, message):
+    return detail_page(request, repos, user, FLOW, doc, status_code=status_code, error=message)
+
+
+add_photo_upload_route(router, "/loans", "loan", _refuse_photos)
 add_document_routes(router, FLOW)
