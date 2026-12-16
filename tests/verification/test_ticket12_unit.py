@@ -411,14 +411,14 @@ def test_blank_and_control_lots_are_refused_with_400_and_chinese_text(
     )
 
 
-def test_an_empty_lot_parameter_is_just_the_search_form(logged_in_client):
-    """Observation: lot= (empty) shows the form with 200, only blank-but-not-empty text is a 400."""
+def test_an_empty_lot_parameter_is_a_400_with_a_chinese_message_and_no_lot_parameter_is_the_search_form(
+    logged_in_client,
+):
+    """Changed after verification: lot= (empty) is an input error like blank text; only a missing parameter is the landing form."""
     r = logged_in_client.get("/lots?lot=")
-    assert (
-        r.status_code == 200
-        and 'name="lot"' in r.text
-        and 'class="error"' not in r.text
-    )
+    assert r.status_code == 400 and re.search(r'<p class="error">[^<]*批號', r.text)
+    r = logged_in_client.get("/lots")
+    assert r.status_code == 200 and 'name="lot"' in r.text and 'class="error"' not in r.text
 
 
 def test_zero_width_characters_in_a_typed_lot_are_dropped_before_matching(

@@ -21,7 +21,7 @@ MovementId = Annotated[int, Path(ge=1, le=2**31 - 1)]
 def _page(request: Request, repos: Repositories, user: User, lot: str | None, *, status_code=200, error=None):
     trace = None
     searched = ""
-    if lot:
+    if lot is not None:  # no `lot` parameter at all is the landing form; an empty value is an input error
         try:
             searched = inventory.clean_lot(lot)
             trace = inventory.trace_lot(repos, searched)

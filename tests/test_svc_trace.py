@@ -164,3 +164,13 @@ def test_the_database_itself_refuses_a_second_reversal_of_one_movement(repos, us
     assert repos.movements.add_reversal(again) is None  # the unique index, even if the service check were skipped
     session.rollback()
     assert len([m for m in inventory.lot_history(repos, "L1") if m.reverses_id == original.id]) == 1
+
+
+# ------------------------------------------------------------------ readers that sum a document's movements
+
+
+def test_the_shortfall_hint_follows_the_ledger_after_the_loan_was_reversed(repos, user, shipped_loan):
+    assert [(b.lot, b.qty) for b in loans.shortfall(repos, COMPANY, "S1")] == [("L1", 2)]  # shipped, tray empty
+    for m in [m for m in inventory.lot_history(repos, "L1") if m.document.kind == "loan"]:
+        inventory.reverse(repos, m.id, user)
+    assert loans.shortfall(repos, COMPANY, "S1") == []  # the tray is full again

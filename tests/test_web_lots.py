@@ -63,7 +63,7 @@ def test_a_lot_nobody_scanned_says_so(logged_in_client, shipped):
     assert page.status_code == 200 and "找不到" in page.text and "NOPE" in page.text
 
 
-@pytest.mark.parametrize("bad", ["L1\x00", "L\x1b1", "x" * 51, "   "])
+@pytest.mark.parametrize("bad", ["", "L1\x00", "L\x1b1", "x" * 51, "   "])
 def test_a_malformed_lot_is_refused_with_a_message_and_no_error_page(logged_in_client, bad):
     r = logged_in_client.get("/lots", params={"lot": bad})
     assert r.status_code == 400 and "批號" in r.text

@@ -49,13 +49,20 @@ def _lock_company_warehouses(repos: Repositories) -> None:
 
 
 def _shipped(repos: Repositories, loan: Document) -> dict[tuple, int]:
-    """What the loan really delivered to the hospital, summed per item, lot and dates."""
+    """What the loan really delivered to the hospital, summed per item, lot and dates.
+
+    Net of corrections: reversals carry the loan's document too, so what moved out of the hospital
+    tray is subtracted from what moved in, and a lot that nets to nothing or less is left out.
+    """
     shipped: dict[tuple, int] = {}
+    place = (loan.to_wh, loan.tray_no)
     for m in repos.movements.by_document(loan.id):
-        if (m.to_wh, m.to_tray) == (loan.to_wh, loan.tray_no):
-            key = (m.item_code, m.lot, m.mfg_date, m.exp_date)
+        key = (m.item_code, m.lot, m.mfg_date, m.exp_date)
+        if (m.to_wh, m.to_tray) == place:
             shipped[key] = shipped.get(key, 0) + m.qty
-    return shipped
+        if (m.from_wh, m.from_tray) == place:
+            shipped[key] = shipped.get(key, 0) - m.qty
+    return {key: qty for key, qty in shipped.items() if qty > 0}
 
 
 MAX_ID = 2**31 - 1
@@ -184,11 +191,15 @@ def replenishment_list(repos: Repositories, doc: Document) -> list[tuple[str, st
         raise NotSubmitted("退回單尚未送出，還沒有補貨清單")
     totals: dict[tuple[str, str | None], int] = {}
     for m in repos.movements.by_document(doc.id):
+        key = (m.item_code, m.lot)
         if m.to_wh == CONSUMED:
-            totals[(m.item_code, m.lot)] = totals.get((m.item_code, m.lot), 0) + m.qty
+            totals[key] = totals.get(key, 0) + m.qty
+        if m.from_wh == CONSUMED:  # a reversed consumption is no longer consumed
+            totals[key] = totals.get(key, 0) - m.qty
     return [
         (code, repos.items.get(code).name, lot, qty)
         for (code, lot), qty in sorted(totals.items(), key=lambda kv: (kv[0][0], kv[0][1] or ""))
+        if qty > 0
     ]
 
 
