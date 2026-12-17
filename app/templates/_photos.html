@@ -1,4 +1,5 @@
 {# Photos of one document. Needs: photo_list, section_id, section_title, upload_to (the upload URL, or empty for none). #}
+<div class="panel">
 <section id="{{ section_id }}">
   <h2>{{ section_title }}</h2>
   {% if photo_list %}
@@ -11,14 +12,15 @@
     {% endfor %}
   </ul>
   {% else %}
-  <p>沒有照片。</p>
+  <p class="empty">沒有照片。</p>
   {% endif %}
   {% if upload_to %}
   <form method="post" action="{{ upload_to }}" enctype="multipart/form-data">
     <label>選擇照片（選填，可多選；每張 10 MB 以內，JPEG、PNG、WebP、HEIC）
       <input type="file" name="photos" accept="image/jpeg,image/png,image/webp,image/heic" multiple required>
     </label>
-    <button type="submit">上傳照片</button>
+    <button type="submit" class="primary">上傳照片</button>
   </form>
   {% endif %}
 </section>
+</div>

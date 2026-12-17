@@ -10,12 +10,16 @@
 <body class="at-{{ request.url.path.split('/')[1] }}">
   {% if user %}
   <nav>
+    <span class="brand">批號追蹤</span>
     <a href="/">首頁</a>
+    <span class="sep" aria-hidden="true"></span>
     <a href="/inbound">入庫</a>
     <a href="/baseline">期初</a>
     <a href="/exchange">換貨</a>
+    <span class="sep" aria-hidden="true"></span>
     <a href="/loans">借出</a>
     <a href="/returns">退回</a>
+    <span class="sep" aria-hidden="true"></span>
     <a href="/items">品項</a>
     <a href="/reconcile">對帳</a>
     <a href="/lots">批號查詢</a>

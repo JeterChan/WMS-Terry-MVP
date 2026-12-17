@@ -2,11 +2,12 @@
 {% block title %}{{ doc.number }} - 批號追蹤 PoC{% endblock %}
 {% block content %}
 {% set base = flow.prefix ~ "/" ~ doc.id %}
-<h1>{{ doc.number }}　{{ "已送出" if doc.status == "submitted" else "草稿" }}</h1>
+<p class="crumbs"><a href="{{ flow.prefix }}">回{{ flow.list_label }}</a></p>
+<div class="doc-head"><h1>{{ doc.number }}　{{ "已送出" if doc.status == "submitted" else "草稿" }}</h1></div>
 {% if doc.kind in ("baseline", "loan") %}
-<p>{{ doc.from_wh }} → {{ doc.to_wh }}・出貨盤 {{ doc.tray_no }}</p>
+<p class="doc-route">{{ doc.from_wh }} → {{ doc.to_wh }}・出貨盤 {{ doc.tray_no }}</p>
 {% else %}
-<p>{{ doc.from_wh }} → {{ doc.to_wh }}</p>
+<p class="doc-route">{{ doc.from_wh }} → {{ doc.to_wh }}</p>
 {% endif %}
 {% if doc.kind == "inbound" and doc.pairing_overridden %}
 <p class="error">提醒：入庫的公司倉庫「{{ doc.to_wh }}」與原廠倉「{{ doc.from_wh }}」配對的倉庫不同（配對倉庫是「{{ paired }}」），已記錄在單據上。</p>
@@ -14,12 +15,14 @@
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
 {% if doc.status == "draft" %}
+  <div class="panel scan-panel">
   {% with action = base ~ "/scan" %}{% include "_scan.html" %}{% endwith %}
+  </div>
   {% if pending_scan %}{% include "_bind.html" %}{% endif %}
 {% endif %}
 
 {% if doc.kind == "loan" and doc.status == "draft" and shortfall %}
-<section>
+<section class="panel">
   <h2>此盤比上次出貨少了</h2>
   <p>相較上一張已送出的借出單 {{ last_loan.number }}，出貨盤 {{ doc.tray_no }} 目前少了以下批號：</p>
   <table>
@@ -36,6 +39,7 @@
 </section>
 {% endif %}
 
+<section class="panel">
 <h2>{{ "出貨內容" if doc.kind == "loan" else "掃描行" }}</h2>
 {% if doc.kind == "loan" and doc.status == "draft" %}
 <p>已帶入出貨盤目前的內容；只要掃這次補進盤裡的材料。重掃已帶入的材料只會增加「已確認」，不會多加一件。帶入但這次不放進盤的材料按「移出此件」，送出後它留在公司倉庫的散貨。</p>
@@ -84,25 +88,25 @@
   </tbody>
 </table>
 {% else %}
-<p>{{ "出貨盤目前沒有內容，請掃描要出貨的材料。" if doc.kind == "loan" else "尚未掃描任何材料。" }}</p>
+<p class="empty">{{ "出貨盤目前沒有內容，請掃描要出貨的材料。" if doc.kind == "loan" else "尚未掃描任何材料。" }}</p>
 {% endif %}
+</section>
 
 {% if flow.photos %}
 {% with photo_list = photos, section_id = "loan-photos", section_title = "整盤照片", upload_to = (base ~ "/photos") if doc.status == "draft" else "" %}{% include "_photos.html" %}{% endwith %}
 {% endif %}
 
 {% if doc.status == "draft" %}
-<form method="post" action="{{ base }}/submit"><p><button type="submit">送出</button></p></form>
+<form method="post" action="{{ base }}/submit" class="submit-bar"><p><button type="submit">送出</button></p><p><small>送出後單據鎖定，不能再修改。</small></p></form>
 {% else %}
 {% if doc.kind == "baseline" %}
-<p>已送出，不能再修改。<a href="{{ doc.tray_no | tray_url(doc.to_wh) }}">查看出貨盤 {{ doc.tray_no }} 內容</a></p>
+<p class="locked">已送出，不能再修改。<a href="{{ doc.tray_no | tray_url(doc.to_wh) }}">查看出貨盤 {{ doc.tray_no }} 內容</a></p>
 {% elif doc.kind == "loan" %}
-<p>已送出，不能再修改。<a href="{{ doc.tray_no | tray_url(doc.to_wh) }}">查看 {{ doc.to_wh }} 的出貨盤 {{ doc.tray_no }} 內容</a>　<a href="{{ doc.tray_no | tray_url(doc.from_wh) }}">查看 {{ doc.from_wh }} 的出貨盤 {{ doc.tray_no }}</a></p>
+<p class="locked">已送出，不能再修改。<a href="{{ doc.tray_no | tray_url(doc.to_wh) }}">查看 {{ doc.to_wh }} 的出貨盤 {{ doc.tray_no }} 內容</a>　<a href="{{ doc.tray_no | tray_url(doc.from_wh) }}">查看 {{ doc.from_wh }} 的出貨盤 {{ doc.tray_no }}</a></p>
 {% elif doc.kind == "exchange_out" %}
-<p>已送出，不能再修改。<a href="/warehouses/{{ doc.from_wh | urlencode }}">查看 {{ doc.from_wh }} 庫存</a></p>
+<p class="locked">已送出，不能再修改。<a href="/warehouses/{{ doc.from_wh | urlencode }}">查看 {{ doc.from_wh }} 庫存</a></p>
 {% else %}
-<p>已送出，不能再修改。<a href="/warehouses/{{ doc.to_wh | urlencode }}">查看 {{ doc.to_wh }} 庫存</a></p>
+<p class="locked">已送出，不能再修改。<a href="/warehouses/{{ doc.to_wh | urlencode }}">查看 {{ doc.to_wh }} 庫存</a></p>
 {% endif %}
 {% endif %}
-<p><a href="{{ flow.prefix }}">回{{ flow.list_label }}</a></p>
 {% endblock %}

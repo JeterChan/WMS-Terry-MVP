@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% block title %}出貨盤 - 批號追蹤 PoC{% endblock %}
 {% block content %}
-<h1>出貨盤</h1>
-<form method="get" action="/trays">
+<header class="page-head"><h1>出貨盤</h1></header>
+<section class="panel">
+<form method="get" action="/trays" class="inline-form">
   <p>
     <label>出貨盤編號 <input type="search" name="q" value="{{ q }}" maxlength="50"></label>
     <button type="submit">查詢</button>
@@ -22,8 +23,9 @@
   </tbody>
 </table>
 {% elif q %}
-<p>找不到出貨盤 {{ q }}。</p>
+<p class="empty">找不到出貨盤 {{ q }}。</p>
 {% else %}
-<p>尚無出貨盤。請先到<a href="/baseline">期初</a>建立。</p>
+<p class="empty">尚無出貨盤。請先到<a href="/baseline">期初</a>建立。</p>
 {% endif %}
+</section>
 {% endblock %}

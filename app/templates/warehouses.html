@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% block title %}庫存 - 批號追蹤 PoC{% endblock %}
 {% block content %}
-<h1>公司倉庫庫存</h1>
-<ul>
+<header class="page-head"><h1>公司倉庫庫存</h1><p class="lede">選一個倉庫，看裡面各品項、批號還有幾件。</p></header>
+<ul class="warehouse-list">
   {% for w in warehouses %}
   <li><a href="/warehouses/{{ w.code | urlencode }}">{{ w.code }}</a></li>
   {% endfor %}
 </ul>
-<p><a href="/trays">查看出貨盤</a></p>
+<p class="crumbs"><a href="/trays">查看出貨盤</a></p>
 {% endblock %}

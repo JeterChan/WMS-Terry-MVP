@@ -1,10 +1,24 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>批號追蹤 PoC</h1>
-<p>{{ user.display_name or user.username }}，您好。</p>
+<header class="page-head">
+  <h1>批號追蹤 PoC</h1>
+  <p class="lede">{{ user.display_name or user.username }}，您好。</p>
+</header>
 <ul class="tasks">
   <li><a href="/inbound"><strong>開入庫單</strong>原廠送來的材料進公司倉庫</a></li>
   <li><a href="/loans"><strong>開借出單</strong>備好出貨盤送到醫院</a></li>
   <li><a href="/returns"><strong>開退回單</strong>盤子回來，勾用掉的件數</a></li>
 </ul>
+<section class="panel">
+  <h2>其他工具</h2>
+  <ul class="tools">
+    <li><a href="/baseline">期初</a></li>
+    <li><a href="/exchange">換貨</a></li>
+    <li><a href="/warehouses">公司倉庫庫存</a></li>
+    <li><a href="/trays">出貨盤</a></li>
+    <li><a href="/lots">批號查詢</a></li>
+    <li><a href="/items">品項</a></li>
+    <li><a href="/reconcile">對帳</a></li>
+  </ul>
+</section>
 {% endblock %}

@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% block title %}{{ code }} - 批號追蹤 PoC{% endblock %}
 {% block content %}
-<h1>{{ code }}</h1>
-<p><a href="/warehouses">所有公司倉庫</a></p>
+<header class="page-head"><h1>{{ code }}</h1></header>
+<p class="crumbs"><a href="/warehouses">所有公司倉庫</a></p>
+<section class="panel">
 {% if rows %}
 <table>
   <thead><tr><th>品項編碼</th><th>品項名稱</th><th>批號</th><th>製造日期</th><th>效期</th><th>數量</th></tr></thead>
@@ -17,6 +18,7 @@
   </tbody>
 </table>
 {% else %}
-<p>尚無庫存。</p>
+<p class="empty">尚無庫存。</p>
 {% endif %}
+</section>
 {% endblock %}

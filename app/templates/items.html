@@ -1,22 +1,22 @@
 {% extends "base.html" %}
 {% block title %}品項 - 批號追蹤 PoC{% endblock %}
 {% block content %}
-<h1>品項</h1>
+<header class="page-head"><h1>品項</h1></header>
 
-<section>
+<section class="panel">
   <h2>匯入 EC「按倉庫庫存」報表</h2>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   {% if result %}<p class="success">匯入完成：新增 {{ result[0] }}、更新 {{ result[1] }}</p>{% endif %}
-  <form method="post" action="/items/import" enctype="multipart/form-data">
+  <form method="post" action="/items/import" enctype="multipart/form-data" class="inline-form">
     <input type="file" name="file" accept=".xlsx,.csv" required>
-    <button type="submit">上傳匯入</button>
+    <button type="submit" class="primary">上傳匯入</button>
   </form>
   <p><small>支援 xlsx 與 CSV（UTF-8 或 cp950）。重新上傳會更新既有品項的名稱與規格。</small></p>
 </section>
 
-<section>
+<section class="panel">
   <h2>品項列表</h2>
-  <form method="get" action="/items">
+  <form method="get" action="/items" class="inline-form">
     <input type="search" name="q" value="{{ q }}" placeholder="品項編碼或名稱">
     <button type="submit">搜尋</button>
   </form>
@@ -30,9 +30,9 @@
     </tbody>
   </table>
   {% elif q %}
-  <p>找不到符合「{{ q }}」的品項。</p>
+  <p class="empty">找不到符合「{{ q }}」的品項。</p>
   {% else %}
-  <p>尚無品項，請先上傳 EC 報表。</p>
+  <p class="empty">尚無品項，請先上傳 EC 報表。</p>
   {% endif %}
 </section>
 {% endblock %}

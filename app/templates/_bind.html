@@ -1,10 +1,10 @@
 {# Shown when a scanned GTIN is not bound to a master item yet. Variables: base (document URL), pending, pending_scan, items, q, reason, source_tray (carried through every form) #}
-<section>
+<section class="panel">
   <h2>新的條碼：請綁定品項</h2>
   <p>GTIN {{ pending_scan.data.gtin }}，批號 {{ pending_scan.data.lot or "（無）" }}</p>
 
   <h3>從品項主檔綁定</h3>
-  <form method="get" action="{{ base }}">
+  <form method="get" action="{{ base }}" class="inline-form">
     <input type="hidden" name="pending" value="{{ pending }}">
     <input type="hidden" name="source_tray" value="{{ source_tray }}">
     <input type="search" name="q" value="{{ q }}" placeholder="品項編碼或名稱">
@@ -22,7 +22,7 @@
             <input type="hidden" name="raw" value="{{ pending }}">
             <input type="hidden" name="item_code" value="{{ item.code }}">
             <input type="hidden" name="source_tray" value="{{ source_tray }}">
-            <button type="submit">綁定並加入</button>
+            <button type="submit" class="primary">綁定並加入</button>
           </form>
         </td>
       </tr>
@@ -34,7 +34,7 @@
   {% endif %}
 
   <h3>主檔找不到</h3>
-  <form method="post" action="{{ base }}/unregistered">
+  <form method="post" action="{{ base }}/unregistered" class="inline-form">
     <input type="hidden" name="raw" value="{{ pending }}">
     <input type="hidden" name="source_tray" value="{{ source_tray }}">
     <label>原因 <input name="reason" value="{{ reason }}" maxlength="500" size="40" required></label>

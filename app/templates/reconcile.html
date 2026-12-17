@@ -1,20 +1,20 @@
 {% extends "base.html" %}
 {% block title %}對帳 - 批號追蹤 PoC{% endblock %}
 {% block content %}
-<h1>對帳</h1>
+<header class="page-head"><h1>對帳</h1><p class="lede">拿 EC 的庫存報表和本系統逐品項比對，只列出有差異的。</p></header>
 
-<section>
+<section class="panel">
   <h2>上傳 EC「按倉庫庫存」報表</h2>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
-  <form method="post" action="/reconcile" enctype="multipart/form-data">
+  <form method="post" action="/reconcile" enctype="multipart/form-data" class="inline-form">
     <input type="file" name="file" accept=".xlsx,.csv" required>
-    <button type="submit">上傳對帳</button>
+    <button type="submit" class="primary">上傳對帳</button>
   </form>
   <p><small>比對 {{ warehouses | join("、") }}；原廠倉不參與。支援 xlsx 與 CSV（UTF-8 或 cp950）。對帳只讀取，不會改動任何資料。</small></p>
 </section>
 
 {% if result %}
-<section>
+<section class="panel">
   <h2>差異</h2>
   {% if result.diffs %}
   <p>報表共 {{ result.compared }} 個品項，{{ result.diffs | length }} 筆差異。</p>

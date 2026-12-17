@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% block title %}借出 - 批號追蹤 PoC{% endblock %}
 {% block content %}
-<h1>借出</h1>
-<p>選來源公司倉庫、目的醫院倉庫並輸入出貨盤編號，系統會帶入這個出貨盤目前的內容；只要掃這次補進盤裡的材料，送出後整盤移到醫院倉庫。</p>
+<header class="page-head"><h1>借出</h1>
+<p class="lede">選來源公司倉庫、目的醫院倉庫並輸入出貨盤編號，系統會帶入這個出貨盤目前的內容；只要掃這次補進盤裡的材料，送出後整盤移到醫院倉庫。</p></header>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
-<form method="post" action="/loans">
+<form method="post" action="/loans" class="panel open-form">
   <p><label>來源公司倉庫
     <select name="from_wh">
       {% for w in companies %}<option value="{{ w.code }}"{% if w.code == from_wh %} selected{% endif %}>{{ w.code }}</option>{% endfor %}
@@ -19,8 +19,7 @@
   <p><button type="submit">開立借出單</button></p>
 </form>
 
-<p><a href="/trays">查看出貨盤</a></p>
-
+<section class="panel">
 <h2>尚未退回的借出單</h2>
 {% if open_loans %}
 <table>
@@ -36,9 +35,11 @@
   </tbody>
 </table>
 {% else %}
-<p>目前沒有尚未退回的借出單。</p>
+<p class="empty">目前沒有尚未退回的借出單。</p>
 {% endif %}
+</section>
 
+<section class="panel">
 <h2>草稿</h2>
 {% if drafts %}
 <table>
@@ -52,6 +53,8 @@
   </tbody>
 </table>
 {% else %}
-<p>沒有進行中的借出單。</p>
+<p class="empty">沒有進行中的借出單。</p>
 {% endif %}
+<p class="crumbs"><a href="/trays">查看出貨盤</a></p>
+</section>
 {% endblock %}

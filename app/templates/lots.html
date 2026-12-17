@@ -1,19 +1,20 @@
 {% extends "base.html" %}
 {% block title %}批號查詢 - 批號追蹤 PoC{% endblock %}
 {% block content %}
-<h1>批號查詢</h1>
-<form method="get" action="/lots">
+<header class="page-head"><h1>批號查詢</h1><p class="lede">輸入批號，看它現在在哪裡、經過哪些單據。</p></header>
+<form method="get" action="/lots" class="panel open-form">
   <p>
     <label>批號 <input type="search" name="lot" value="{{ typed }}" maxlength="50" size="24" required autofocus></label>
-    <button type="submit">查詢</button>
   </p>
+  <p><button type="submit">查詢</button></p>
 </form>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
 {% if trace is not none %}
   {% if not trace.movements %}
-  <p>找不到批號 {{ lot }} 的任何異動紀錄。批號要完全相同（英文大小寫也要一致）。</p>
+  <p class="note">找不到批號 {{ lot }} 的任何異動紀錄。批號要完全相同（英文大小寫也要一致）。</p>
   {% else %}
+  <section class="panel">
   <h2>目前位置</h2>
   {% if trace.current %}
   <table>
@@ -31,9 +32,11 @@
   </table>
   <p><small>負數表示紀錄不完整（例如入庫前就已借出），差異會在對帳時列出。</small></p>
   {% else %}
-  <p>各處加總都是 0，這個批號目前不在任何地方。</p>
+  <p class="empty">各處加總都是 0，這個批號目前不在任何地方。</p>
   {% endif %}
+  </section>
 
+  <section class="panel">
   <h2>所有異動（由舊到新）</h2>
   <table>
     <thead><tr><th>時間</th><th>單據</th><th>品項</th><th>批號</th><th>從</th><th>到</th><th>數量</th><th>操作者</th><th>更正</th></tr></thead>
@@ -62,6 +65,7 @@
     </tbody>
   </table>
   <p><small>記錯時按「沖銷」：系統新增一筆方向相反、指向原紀錄的異動，原紀錄不會被修改，同一筆只能沖銷一次。</small></p>
+  </section>
   {% endif %}
 {% endif %}
 {% endblock %}

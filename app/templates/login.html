@@ -3,9 +3,9 @@
 {% block content %}
 <h1>登入</h1>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
-<form method="post" action="/login">
+<form method="post" action="/login" class="panel">
   <p><label>帳號 <input name="username" value="{{ username or '' }}" autofocus required></label></p>
   <p><label>密碼 <input name="password" type="password" required></label></p>
-  <p><button type="submit">登入</button></p>
+  <p><button type="submit" class="primary">登入</button></p>
 </form>
 {% endblock %}

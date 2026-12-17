@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% block title %}期初 - 批號追蹤 PoC{% endblock %}
 {% block content %}
-<h1>期初</h1>
-<p>選公司倉庫並輸入出貨盤編號（實體盤上的編號），把盤內材料逐件掃一遍後送出，建立這個出貨盤的起始內容。</p>
+<header class="page-head"><h1>期初</h1>
+<p class="lede">選公司倉庫並輸入出貨盤編號（實體盤上的編號），把盤內材料逐件掃一遍後送出，建立這個出貨盤的起始內容。</p></header>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
-<form method="post" action="/baseline">
+<form method="post" action="/baseline" class="panel open-form">
   <p><label>公司倉庫
     <select name="to_wh">
       {% for w in companies %}<option value="{{ w.code }}"{% if w.code == to_wh %} selected{% endif %}>{{ w.code }}</option>{% endfor %}
@@ -15,8 +15,7 @@
   <p><button type="submit">開立期初單</button></p>
 </form>
 
-<p><a href="/trays">查看出貨盤</a>　<a href="/warehouses">查看公司倉庫庫存</a></p>
-
+<section class="panel">
 <h2>期初單</h2>
 {% if documents %}
 <table>
@@ -25,12 +24,14 @@
     {% for d in documents %}
     <tr>
       <td><a href="/baseline/{{ d.id }}">{{ d.number }}</a></td><td>{{ d.to_wh }}</td><td>{{ d.tray_no }}</td>
-      <td>{{ "已送出" if d.status == "submitted" else "草稿" }}</td>
+      <td><span class="badge {{ 'done' if d.status == 'submitted' else 'draft' }}">{{ "已送出" if d.status == "submitted" else "草稿" }}</span></td>
     </tr>
     {% endfor %}
   </tbody>
 </table>
 {% else %}
-<p>尚無期初單。</p>
+<p class="empty">尚無期初單。</p>
 {% endif %}
+<p class="crumbs"><a href="/trays">查看出貨盤</a><a href="/warehouses">查看公司倉庫庫存</a></p>
+</section>
 {% endblock %}
