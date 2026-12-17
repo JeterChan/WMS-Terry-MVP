@@ -33,7 +33,7 @@
       </div>
       {% endif %}
       {% if progress.expiring %}<p class="note">有 {{ progress.expiring }} 行效期不足，移出後才能送出</p>{% endif %}
-      <form method="post" action="{{ base }}/submit" data-full><p><button type="submit" class="primary">送出</button></p></form>
+      <form method="post" action="{{ base }}/submit" data-wait><p><button type="submit" class="primary">送出</button></p></form>
       <form method="post" action="{{ base }}/discard" data-full onsubmit="return confirm('要丟棄這張草稿嗎？掃過的內容不會出貨。')"><p><button type="submit" class="quiet">丟棄草稿</button></p></form>
     {% elif doc.status == "discarded" %}
       <p>草稿已丟棄，沒有任何材料移動。</p>
@@ -69,7 +69,7 @@
 <p>已帶入出貨盤目前的內容；只要掃這次補進盤裡的材料。重掃已帶入的材料只會增加「已確認」，不會多加一件。帶入但這次不放進盤的材料按「移出此件」，送出後它留在公司倉庫的散貨。</p>
 {% endif %}
 {% if doc.lines %}
-<table class="lines">
+<table class="lines loan">
   <thead><tr><th>品項編碼</th><th>品項名稱</th><th>批號</th><th>製造日期</th><th>效期</th><th>數量</th><th>來源</th><th>已確認</th><th>原因</th>{% if doc.status == "draft" %}<th></th>{% endif %}</tr></thead>
   {% for line in doc.lines %}
   {% set g = groups.get(line.id) %}
@@ -116,4 +116,4 @@
 </div>
 </div>
 {% endblock %}
-{% block scripts %}<script src="/static/loan.js"></script>{% endblock %}
+{% block scripts %}<script src="/static/workbench.js"></script>{% endblock %}

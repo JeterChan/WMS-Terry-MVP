@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}{{ doc.number }} - 批號追蹤 PoC{% endblock %}
+{% block main_attrs %} class="bench"{% endblock %}
+{% block content %}
+{% set base = flow.prefix ~ "/" ~ doc.id %}
+<div id="workbench" class="workbench">
+<aside class="bench-side">
+  <a href="{{ flow.prefix }}">回{{ flow.list_label }}</a>
+  <h1>{{ doc.number }}　{{ "已送出" if doc.status == "submitted" else "草稿" }}</h1>
+  <p class="route">{{ doc.from_wh }} → {{ doc.to_wh }}</p>
+  {% if doc.pairing_overridden %}
+  <p class="error">提醒：入庫的公司倉庫「{{ doc.to_wh }}」與原廠倉「{{ doc.from_wh }}」配對的倉庫不同（配對倉庫是「{{ paired }}」），已記錄在單據上。</p>
+  {% endif %}
+
+  {% if doc.status == "draft" %}
+    {% with action = base ~ "/scan" %}{% include "_scan.html" %}{% endwith %}
+  {% endif %}
+
+  <div id="side-status"{% if hx %} hx-swap-oob="true"{% endif %} data-result="{{ 'error' if error else ('ok' if last else '') }}">
+    {% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+    {% if last %}
+    <div class="result" role="status">
+      <strong>剛剛加入</strong>
+      <span class="lot">{{ last.lot or "（無批號）" }}</span>
+      <p>{{ last.item.name }}</p>
+      <form method="post" action="{{ base }}/lines/{{ last.id }}/delete"><button type="submit">復原這一件</button></form>
+    </div>
+    {% endif %}
+
+    <p class="count">共 {{ doc.lines | sum(attribute="qty") }} 件</p>
+    {% if doc.status == "draft" %}
+      <form method="post" action="{{ base }}/submit" data-wait><p><button type="submit" class="primary">送出</button></p></form>
+    {% else %}
+      <p>已送出，不能再修改。<a href="/warehouses/{{ doc.to_wh | urlencode }}">查看 {{ doc.to_wh }} 庫存</a></p>
+    {% endif %}
+  </div>
+</aside>
+
+<div id="lists" class="bench-main">
+{% if pending_scan and doc.status == "draft" %}{% include "_bind.html" %}{% endif %}
+
+<h2>掃描行</h2>
+{% if doc.lines %}
+<p>最新掃的在最上面。</p>
+<table class="lines newest-first">
+  <thead><tr><th>品項編碼</th><th>品項名稱</th><th>批號</th><th>製造日期</th><th>效期</th><th>數量</th><th>原因</th>{% if doc.status == "draft" %}<th></th>{% endif %}</tr></thead>
+  {% for line in doc.lines %}
+  <tbody>
+    <tr>
+      <td>{{ line.item_code }}</td><td>{{ line.item.name }}</td><td>{{ line.lot or "" }}</td>
+      <td>{{ line.mfg_date or "" }}</td><td>{{ line.exp_date or "" }}</td>
+      {% if doc.status == "draft" %}
+      <td>
+        <form method="post" action="{{ base }}/lines/{{ line.id }}/qty">
+          <input name="qty" value="{{ line.qty }}" size="5" inputmode="numeric" aria-label="數量" required>
+          <button type="submit">改數量</button>
+        </form>
+      </td>
+      {% else %}
+      <td>{{ line.qty }}</td>
+      {% endif %}
+      <td>{{ line.reason or "" }}</td>
+      {% if doc.status == "draft" %}
+      <td><form method="post" action="{{ base }}/lines/{{ line.id }}/delete"><button type="submit">刪除</button></form></td>
+      {% endif %}
+    </tr>
+  </tbody>
+  {% endfor %}
+</table>
+{% else %}
+<p>尚未掃描任何材料。</p>
+{% endif %}
+</div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/workbench.js"></script>{% endblock %}

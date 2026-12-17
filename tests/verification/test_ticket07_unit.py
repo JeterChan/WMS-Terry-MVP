@@ -1785,9 +1785,10 @@ def insert_old_loan_line(engine, with_reason=False):
         )
 
 
-def test_migration_0002_follows_0001_and_ticket_8_adds_0003_and_ticket_12_adds_0004_as_the_single_head():
+def test_migration_0002_follows_0001_and_ticket_8_adds_0003_and_ticket_12_adds_0004_under_the_0005_head():
     script = ScriptDirectory.from_config(alembic_cfg("sqlite://"))
-    assert script.get_heads() == ["0004"]
+    assert script.get_heads() == ["0005"]
+    assert script.get_revision("0005").down_revision == "0004"
     assert script.get_revision("0004").down_revision == "0003"
     assert script.get_revision("0003").down_revision == "0002"
     assert script.get_revision("0002").down_revision == "0001"

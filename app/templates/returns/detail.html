@@ -1,15 +1,11 @@
 {% extends "base.html" %}
 {% block title %}{{ doc.number }} - 批號追蹤 PoC{% endblock %}
-{% block head %}<style>
-  main { max-width: 96rem; }
-  .compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; align-items: start; }
-  .compare > * { min-width: 0; }
-</style>{% endblock %}
 {% block content %}
 {% set base = "/returns/" ~ doc.id %}
-<h1>{{ doc.number }}　{{ "已送出" if doc.status == "submitted" else "草稿" }}</h1>
+<div id="workbench" class="checkdesk">
+<div id="lists">
+<h1>{{ doc.number }}　{{ {"submitted": "已送出", "discarded": "已丟棄"}.get(doc.status, "草稿") }}</h1>
 <p>{{ doc.from_wh }} → {{ doc.to_wh }}・出貨盤 {{ doc.tray_no }}・退回借出單 <a href="/loans/{{ doc.loan_id }}">{{ loan.number }}</a></p>
-{% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if doc.needs_physical_check %}
 <p class="error">需要實物核對：{{ doc.physical_check_reason }}</p>
 {% endif %}
@@ -26,7 +22,7 @@
 {% if doc.status == "draft" %}
 <p>下表是借出時實際送到醫院的內容；逐行填入醫院用掉的件數（0 到借出件數），沒用掉的會回到公司倉庫的同一個出貨盤。</p>
 {% endif %}
-<table>
+<table class="used">
   <thead><tr><th>品項編碼</th><th>品項名稱</th><th>批號</th><th>製造日期</th><th>效期</th><th>借出數</th><th>用掉件數</th>{% if doc.status == "submitted" %}<th>退回件數</th>{% endif %}</tr></thead>
   <tbody>
     {% for line in doc.lines %}
@@ -35,13 +31,13 @@
       <td>{{ line.mfg_date or "" }}</td><td>{{ line.exp_date or "" }}</td><td>{{ line.qty }}</td>
       {% if doc.status == "draft" %}
       <td>
-        <form method="post" action="{{ base }}/lines/{{ line.id }}/used">
+        <form method="post" action="{{ base }}/lines/{{ line.id }}/used" data-swap="status">
           <input name="used" value="{{ line.used_qty or 0 }}" size="5" inputmode="numeric" aria-label="用掉件數" required>
           <button type="submit">儲存</button>
         </form>
       </td>
       {% else %}
-      <td>{{ line.used_qty or 0 }}</td><td>{{ line.qty - (line.used_qty or 0) }}</td>
+      <td>{{ line.used_qty or 0 }}</td>{% if doc.status == "submitted" %}<td>{{ line.qty - (line.used_qty or 0) }}</td>{% endif %}
       {% endif %}
     </tr>
     {% endfor %}
@@ -53,14 +49,33 @@
 {% if doc.status == "draft" %}
 <section>
   <h2>需要實物核對</h2>
-  <form method="post" action="{{ base }}/physical-check">
+  <form method="post" action="{{ base }}/physical-check" data-full>
     <label>原因 <input name="reason" value="{{ doc.physical_check_reason or '' }}" maxlength="500" size="40" required></label>
     <button type="submit">需要實物核對</button>
   </form>
 </section>
-<form method="post" action="{{ base }}/submit"><p><button type="submit">送出</button></p></form>
-{% else %}
-<p>已送出，不能再修改。<a href="{{ base }}/replenishment">補貨清單</a>　<a href="{{ doc.tray_no | tray_url(doc.to_wh) }}">查看 {{ doc.to_wh }} 的出貨盤 {{ doc.tray_no }}</a></p>
 {% endif %}
 <p><a href="/returns">回退回列表</a></p>
+</div>
+
+<div class="actionbar">
+  <div id="side-status"{% if hx %} hx-swap-oob="true"{% endif %} data-result="{{ 'error' if error else '' }}">
+    {% if error %}<p class="error">{{ error }}</p>{% endif %}
+    {% set out = doc.lines | sum(attribute="qty") %}
+    {% set used = doc.lines | map(attribute="used_qty") | map("default", 0, true) | sum %}
+    <p class="totals">借出 {{ out }} 件・用掉 <strong>{{ used }}</strong> 件・退回 <strong>{{ out - used }}</strong> 件</p>
+  </div>
+  {% if doc.status == "draft" %}
+  <div class="actions">
+    <form method="post" action="{{ base }}/discard" data-full onsubmit="return confirm('要丟棄這張退回草稿嗎？填過的件數不會保留。')"><button type="submit">丟棄草稿</button></form>
+    <form method="post" action="{{ base }}/submit" data-wait><button type="submit" class="primary">送出</button></form>
+  </div>
+  {% elif doc.status == "discarded" %}
+  <p>草稿已丟棄，沒有任何材料移動。可從退回列表重新建立。</p>
+  {% else %}
+  <p>已送出，不能再修改。<a href="{{ base }}/replenishment">補貨清單</a>　<a href="{{ doc.tray_no | tray_url(doc.to_wh) }}">查看 {{ doc.to_wh }} 的出貨盤 {{ doc.tray_no }}</a></p>
+  {% endif %}
+</div>
+</div>
 {% endblock %}
+{% block scripts %}<script src="/static/workbench.js"></script>{% endblock %}

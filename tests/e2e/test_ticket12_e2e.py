@@ -12,6 +12,7 @@ import pytest
 from playwright.sync_api import Page, expect
 
 from test_ticket06_e2e import (  # noqa: F401  (fresh_server is a fixture)
+    page_update,
     CO,
     GTIN,
     bind_via_panel,
@@ -33,7 +34,7 @@ pytestmark = pytest.mark.e2e
 def look_up(page: Page, lot: str):
     nav(page, "批號查詢")
     page.fill("input[name=lot]", lot)
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="查詢").click()
 
 
@@ -49,7 +50,7 @@ def test_a_lot_is_traced_through_a_tray_with_an_awkward_number_and_a_movement_is
     assert current == [["A1001", "脊椎椎弓根螺釘", CO, "A%2Fb ?#", "2"], ["A1001", "脊椎椎弓根螺釘", "期初（期初的對沖）", "", "-2"]]
 
     # the tray link must open that very tray, not a decoded cousin of it
-    with page.expect_navigation():
+    with page_update(page):
         page.locator("table").first.get_by_role("link", name="A%2Fb ?#").click()
     expect(page.get_by_role("heading", name="出貨盤 A%2Fb ?#")).to_be_visible()
     assert [r[2] for r in table_rows(page)] == ["25M145"] and table_rows(page)[0][-1] == "2"
@@ -59,7 +60,7 @@ def test_a_lot_is_traced_through_a_tray_with_an_awkward_number_and_a_movement_is
     movements = page.locator("table").nth(1)
     expect(movements.locator("tbody tr")).to_have_count(2)
     page.once("dialog", lambda d: d.accept())
-    with page.expect_navigation():
+    with page_update(page):
         movements.locator("tbody tr").first.get_by_role("button", name="沖銷").click()
     expect(page).to_have_url(base + "/lots?lot=25M145")
     expect(page.locator("table").nth(1).locator("tbody tr")).to_have_count(3)
@@ -92,7 +93,7 @@ def test_an_exchange_sends_loose_stock_back_and_the_lot_trace_follows_it(page: P
     assert table_rows(page, 0) == [["A1001", "脊椎椎弓根螺釘", CO, "", "1"], ["A1001", "脊椎椎弓根螺釘", "冠亞倉（原廠倉）", "", "-1"]]
     rows = table_rows(page, 1)
     assert [r[1] for r in rows] == ["IN-0001", "IN-0001", "EXC-0001"]  # the binding scan and the second scan
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("link", name="EXC-0001").click()
     expect(page.get_by_text("已送出，不能再修改。")).to_be_visible()
 
@@ -129,7 +130,7 @@ def reverse_row(page: Page, index: int):
     """Press 沖銷 in the index-th movement row and accept the confirm dialog."""
     row = page.locator("table").last.locator("tbody tr").nth(index)
     page.once("dialog", lambda d: d.accept())
-    with page.expect_navigation():
+    with page_update(page):
         row.get_by_role("button", name="沖銷").click()
 
 
@@ -175,17 +176,17 @@ def test_build_a_lot_history_search_it_follow_links_reverse_and_refuse_a_second_
     assert rows[6][4:7] == [CO, "冠亞倉", "1"]
 
     # the document link opens that document
-    with page.expect_navigation():
+    with page_update(page):
         page.locator("table").nth(1).get_by_role("link", name="OUT-0001").click()
     expect(page.get_by_role("heading", level=1)).to_have_text(re.compile(r"OUT-0001\s+已送出"))
     page.go_back()
     # the tray link of the awkward number opens that tray (not a decoded cousin of it)
-    with page.expect_navigation():
+    with page_update(page):
         page.locator("table").first.get_by_role("link", name=AWKWARD).click()
     expect(page.get_by_role("heading", level=1)).to_have_text(f"出貨盤 {AWKWARD}")
     assert [r[2] for r in table_rows(page)] == [LOT]
     page.go_back()
-    with page.expect_navigation():
+    with page_update(page):
         page.locator("table").nth(1).locator("tbody tr").nth(3).get_by_role("link", name=AWKWARD).last.click()
     expect(page.get_by_role("heading", level=1)).to_have_text(f"出貨盤 {AWKWARD}")
     expect(page.get_by_text("尚無內容。")).to_be_visible()  # the loan's pieces came home or were used: the hospital copy is empty

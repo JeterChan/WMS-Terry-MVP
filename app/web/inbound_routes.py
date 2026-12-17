@@ -12,7 +12,7 @@ from app.web.templating import templates
 
 router = APIRouter()
 
-FLOW = Flow(kind="inbound", prefix="/inbound", list_label="入庫單列表")
+FLOW = Flow(kind="inbound", prefix="/inbound", list_label="入庫單列表", template="inbound/detail.html")
 
 
 def _form_page(request: Request, repos: Repositories, user: User, *, status_code=200, error=None):

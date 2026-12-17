@@ -78,7 +78,7 @@ def test_the_start_command_migrates_before_serving(prod_server):
 
     with sqlite3.connect(db) as c:
         assert c.execute("select count(*) from warehouses").fetchone()[0] == 9
-        assert c.execute("select version_num from alembic_version").fetchone()[0].startswith("0004")
+        assert c.execute("select version_num from alembic_version").fetchone()[0].startswith("0005")
 
 
 def test_health_check_answers_the_proxy_without_a_login(prod_server):

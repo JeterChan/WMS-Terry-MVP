@@ -62,7 +62,7 @@ td input[inputmode=numeric] { width: 5rem; }
 .tasks a:hover { border-color: var(--accent); }
 .tasks strong { display: block; font-size: 1.4rem; color: var(--accent); }
 
-/* ---- 借出工作台: fixed scan column, grouped list ------------------------- */
+/* ---- 掃描工作台（借出、入庫）: fixed scan column, list beside it ----------- */
 main.bench { max-width: none; padding: 0; }
 .workbench { display: flex; flex-wrap: wrap; align-items: stretch; min-height: calc(100vh - 60px); }
 .bench-side { flex: 1 1 22rem; max-width: 100%; background: var(--brand); color: var(--paper); padding: 1.25rem; }
@@ -113,9 +113,39 @@ table.lines td:nth-child(3) { flex: 0 0 8rem; overflow-wrap: anywhere; }
 table.lines td:nth-child(3)::before { content: "批號 "; color: var(--muted); }
 table.lines td:nth-child(4):not(:empty)::before { content: "製造 "; color: var(--muted); }
 table.lines td:nth-child(5):not(:empty)::before { content: "效期 "; color: var(--muted); }
-table.lines td:nth-child(8):not(:empty)::before { content: "已確認 "; color: var(--muted); }
+table.lines.loan td:nth-child(8):not(:empty)::before { content: "已確認 "; color: var(--muted); }
 table.lines td:nth-child(6) form input { width: 4.5rem; }
 table.lines td:nth-child(6):not(:has(form))::after { content: " 件"; }
+
+table.lines.newest-first { flex-direction: column-reverse; }
+.bench-side .count { font-size: 1.2rem; font-weight: 700; }
+
+/* ---- 退回核對: photos beside the lines, totals and 送出 always in reach ------ */
+main:has(.checkdesk) { max-width: 96rem; }
+.compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; align-items: start; }
+.compare > * { min-width: 0; }
+table.used, table.used tbody { display: block; }
+table.used thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+table.used tr { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .75rem; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: .6rem .75rem; margin-bottom: .5rem; }
+table.used td { display: block; border: 0; padding: .1rem 0; }
+table.used td:empty { display: none; }
+table.used td:nth-child(1), table.used td:nth-child(4), table.used td:nth-child(5) { font-size: .85rem; color: var(--muted); }
+table.used td:nth-child(2) { font-weight: 700; }
+table.used td:nth-child(3) { flex-basis: 100%; order: -1; font-size: 1.5rem; font-weight: 700; overflow-wrap: anywhere; }
+table.used td:nth-child(4):not(:empty)::before { content: "製造 "; }
+table.used td:nth-child(5):not(:empty)::before { content: "效期 "; }
+table.used td:nth-child(6)::before { content: "借出 "; color: var(--muted); }
+table.used td:nth-child(7) { flex-basis: 100%; }
+table.used td:nth-child(7)::before { content: "用掉 "; color: var(--muted); }
+table.used td:nth-child(8)::before { content: "退回 "; color: var(--muted); }
+table.used td:nth-child(7) form { display: inline; }
+table.used td:nth-child(7) input { font-size: 1.3rem; width: 5rem; }
+input.unsaved { border: 3px solid var(--danger); background: var(--danger-bg); }
+.actionbar { position: sticky; bottom: 4.5rem; /* clear of the floating report button */ z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; background: var(--paper); border: 2px solid var(--ink); border-radius: 10px; padding: .5rem 1rem; }
+.actionbar p { margin: .25rem 0; }
+.actionbar .totals { font-size: 1.15rem; }
+.actions { display: flex; gap: .5rem; margin-left: auto; }
+.actions button.primary { font-size: 1.2rem; min-width: 8rem; }
 
 @media (min-width: 56rem) {
   .bench-side { max-width: 26rem; position: sticky; top: 0; align-self: flex-start; min-height: 100vh; max-height: 100vh; overflow-y: auto; }

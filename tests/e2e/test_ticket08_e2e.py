@@ -12,6 +12,7 @@ import pytest
 from playwright.sync_api import Page, expect
 
 from test_ticket06_e2e import (  # noqa: F401  (fresh_server is a fixture)
+    page_update,
     CO,
     fresh_server,
     login,
@@ -52,7 +53,7 @@ def create_return_for(page: Page, base: str, number: str):
     """On the 退回 list, press 建立退回單 in the row of the loan `number`."""
     nav(page, "退回")
     expect(page).to_have_url(base + "/returns")
-    with page.expect_navigation():
+    with page_update(page):
         page.locator("table tbody tr", has_text=number).get_by_role(
             "button", name="建立退回單"
         ).click()
@@ -64,7 +65,7 @@ def set_used(page: Page, lot: str, value: str, *, press_enter: bool = False):
     row = page.locator("table tbody tr", has_text=lot)
     box = row.locator("input[name=used]")
     box.fill(value)
-    with page.expect_navigation():
+    with page_update(page):
         if press_enter:
             box.press("Enter")
         else:
@@ -141,9 +142,11 @@ def test_return_journey_from_loan_to_replenishment_list_and_next_loan(
     ):
         row = page.locator("table tbody tr", has_text="LOTA")
         row.locator("input[name=used]").fill(bad)
-        with page.expect_navigation():
+        with page_update(page):
             row.get_by_role("button", name="儲存").click()
         expect(page.locator(".error")).to_have_text(message)
+        expect(row.locator("input[name=used]")).to_have_class("unsaved")  # marked as not saved
+        page.reload()
         assert used_values(page)["LOTA"] == "0"  # the refused value was not kept
     # an empty box is stopped by the browser before it reaches the server
     page.goto(return_url)
@@ -166,11 +169,11 @@ def test_return_journey_from_loan_to_replenishment_list_and_next_loan(
     expect(page).to_have_url(return_url)  # the browser holds the empty box back
     expect(page.locator("input[name=reason]:invalid")).to_have_count(1)
     page.locator("input[name=reason]").fill("   ")
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="需要實物核對").click()
     expect(page.locator(".error")).to_have_text("請填寫需要實物核對的原因")
     page.locator("input[name=reason]").fill("照片看不清楚 LOTB 數量")
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="需要實物核對").click()
     expect(page.get_by_text("需要實物核對：照片看不清楚 LOTB 數量")).to_be_visible()
     assert used_values(page) == {
@@ -206,7 +209,7 @@ def test_return_journey_from_loan_to_replenishment_list_and_next_loan(
     ]
 
     # --- the replenishment list: item code, item name, lot, quantity of what was used
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("link", name="補貨清單").click()
     expect(page).to_have_url(return_url + "/replenishment")
     expect(page.get_by_role("heading", level=1)).to_have_text(
@@ -354,7 +357,7 @@ def test_nothing_used_restores_the_tray_and_everything_used_empties_it(
     set_used(page, "P1", "2")
     set_used(page, "P2", "1")
     submit_document(page)
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("link", name="補貨清單").click()
     assert table_rows(page) == [["A1001", NAME, "P1", "2"], ["A1001", NAME, "P2", "1"]]
     assert tray_rows(page, base, CO, "S-07") == []
@@ -418,7 +421,7 @@ def test_html_in_lots_and_the_reason_is_inert_on_the_return_pages(
     create_return_for(page, base, "OUT-0001")
     return_url = page.url
     page.locator("input[name=reason]").fill('"><img src=x onerror="window.pwned=1">')
-    with page.expect_navigation():
+    with page_update(page):
         page.get_by_role("button", name="需要實物核對").click()
     set_used(page, "<i>x</i>", "1")
     submit_document(page)
@@ -430,3 +433,24 @@ def test_html_in_lots_and_the_reason_is_inert_on_the_return_pages(
     assert table_rows(page) == [["A1001", NAME, "<i>x</i>", "1"]]
     # the scan box is not on a return page: nothing there takes a barcode
     expect(page.locator("input[name=raw]")).to_have_count(0)
+
+
+def test_a_count_typed_but_not_saved_is_saved_before_the_return_goes_out(page: Page, fresh_server):
+    """「送出」 straight after typing: what is submitted is what the screen shows, or nothing."""
+    base = fresh_server
+    login(page, base)
+    upload_master(page, base)
+    make_tray(page, base, "S-09", lots=("P1", "P1"))
+    ship_tray(page, base, "S-09")
+    create_return_for(page, base, "OUT-0001")
+    box = page.locator("table tbody tr", has_text="P1").locator("input[name=used]")
+
+    box.fill("9")
+    page.get_by_role("button", name="送出", exact=True).click()
+    expect(page.get_by_text("紅框的件數沒有存成功")).to_be_visible()
+    expect(page.get_by_role("heading", level=1)).to_have_text(re.compile("草稿"))
+
+    box.fill("2")
+    page.get_by_role("button", name="送出", exact=True).click()
+    expect(page.get_by_role("heading", level=1)).to_have_text(re.compile("已送出"))
+    assert page.locator("table tbody tr", has_text="P1").locator("td").nth(6).inner_text() == "2"
