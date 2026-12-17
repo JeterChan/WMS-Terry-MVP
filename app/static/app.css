@@ -66,6 +66,8 @@ main { padding: 1.5rem 1rem 5rem; max-width: 72rem; margin: 0 auto; }
 .empty { color: var(--muted); margin: .25rem 0; }
 .crumbs { margin: 0 0 1rem; font-size: .95rem; }
 .crumbs a { margin-right: 1rem; }
+.panel > .crumbs { margin: 1rem 0 0; }
+.bench-main .panel { margin-top: 1.25rem; }
 
 /* the form that opens a new document: fields in one row, button at the end */
 .open-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .75rem 1.25rem; }
@@ -74,7 +76,7 @@ main { padding: 1.5rem 1rem 5rem; max-width: 72rem; margin: 0 auto; }
 .open-form p:has(> button) { order: 5; }
 .open-form select, .open-form input:not([type=hidden]) { min-width: 12rem; }
 .inline-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem; }
-.inline-form p { margin: 0; }
+.inline-form p { margin: 0; display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem; }
 
 /* ---- document header: number, status, route -------------------------------- */
 .doc-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-bottom: .25rem; }
@@ -99,11 +101,13 @@ table { border-collapse: separate; border-spacing: 0; width: 100%; background: v
 th, td { text-align: left; padding: .6rem .8rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
 th { font-weight: 700; color: var(--brand); background: var(--brand-soft); font-size: .88rem; white-space: nowrap; }
 tbody tr:last-child td { border-bottom: 0; }
+main:not(.bench) td:first-child { white-space: nowrap; }
 tbody tr:hover td { background: #f6f9fa; }
 .at-warehouses td:last-child, .at-warehouses th:last-child, .at-trays td:last-child, .at-trays th:last-child,
 .at-reconcile td:nth-child(n+4), .at-reconcile th:nth-child(n+4) { text-align: right; }
 .at-trays table:has(th:nth-child(4):last-child) td:nth-child(3), .at-trays table:has(th:nth-child(4):last-child) th:nth-child(3) { text-align: right; }
 td form { margin: 0; }
+td button { white-space: nowrap; }
 td form input, td form select { margin-right: .4rem; }
 td input[inputmode=numeric] { width: 5rem; }
 td.error { background: var(--danger-bg); color: var(--danger); font-weight: 700; border-radius: 0; padding: .6rem .8rem; font-size: 1rem; }
