@@ -26,7 +26,7 @@
 warehouses(code PK, kind)                       kind: supplier/company/hospital/consumed/opening
 users(id PK, username UQ, display_name, password_hash, session_version, role DEFAULT 'warehouse')
 
-items(item_code PK, name, spec, gtin UQ NULL, supplier_wh FK->warehouses NULL)   -- NULL：EC 匯入後待補
+items(item_code PK, name, spec, gtin NULL, supplier_wh FK->warehouses NULL)   -- supplier_wh NULL：EC 匯入後待補；gtin 有一般索引
 lots(item_code FK, lot_no, exp_date NULL, mfg_date NULL, PK(item_code, lot_no))
 
 tray_templates(template_code PK, name)
@@ -94,11 +94,13 @@ SELECT wh, tray_no, item_code, lot_no, SUM(delta) AS qty FROM (
 
 ### D7. 補貨清單不建表
 
-補貨清單在 `ReplenishmentRepo` 中以查詢計算：把未下單消耗單的明細，依 `items.supplier_wh` 與 `item_code` 加總。日後若需要合併多張消耗單下單，或追蹤哪張入庫單補了哪張消耗單，再加 `replenishment_orders` 表。
+補貨清單在 `ReplenishmentRepo` 中以查詢計算：把未下單消耗單的明細，依 `items.supplier_wh` 與 `item_code` 加總，`supplier_wh` 為 NULL 者歸在「原廠未設定」分組。日後若需要合併多張消耗單下單，或追蹤哪張入庫單補了哪張消耗單，再加 `replenishment_orders` 表。
 
-### D8. 掃描到未綁定的 GTIN 時不再建立暫存品項
+### D8. GTIN 只作查詢用，掃描查不到時手選品項
 
-現行做法是建立 `UNREG-<gtin>` 暫存品項。新模型要求品項必須有 `supplier_wh`，暫存品項給不出這個值，所以改為要求倉管先把 GTIN 綁定到既有品項（更新 `items.gtin`）。新品建檔流程不在這次範圍內。
+GTIN 是國際條碼，只用來加快入庫與查詢，所以 `items.gtin` 選填、不設 UNIQUE，只建一般索引。一個品項只有一種包裝條碼，單一欄位即可，不另開 GTIN 表。掃描查到多個品項時讓倉管選；查不到時讓倉管手選既有品項，並可順手記下 GTIN。
+
+現行做法是為未知 GTIN 建立 `UNREG-<gtin>` 暫存品項。新模型移除這個做法：暫存品項沒有正確的品項編碼，無法和 EC 對帳。新品建檔流程不在這次範圍內。
 
 ### D9. Migration 鏈重新起算
 
