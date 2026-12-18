@@ -26,7 +26,7 @@
 warehouses(code PK, kind)                       kind: supplier/company/hospital/consumed/opening
 users(id PK, username UQ, display_name, password_hash, session_version, role DEFAULT 'warehouse')
 
-items(item_code PK, name, spec, gtin NULL, supplier_wh FK->warehouses NULL)   -- supplier_wh NULL：EC 匯入後待補；gtin 有一般索引
+items(item_code PK, name, spec, gtin NULL, supplier_wh FK->warehouses NULL)   -- supplier_wh NULL：EC 匯入後待補，首次入庫自動填入；gtin 有一般索引
 lots(item_code FK, lot_no, exp_date NULL, mfg_date NULL, PK(item_code, lot_no))
 
 tray_templates(template_code PK, name)
@@ -83,14 +83,14 @@ SELECT wh, tray_no, item_code, lot_no, SUM(delta) AS qty FROM (
 
 各單據可否編輯的判斷規則：
 
-- 借出單：存在指向它、且未丟棄的退回單時，不可編輯。
+- 借出單、期初單：有退回單仍可編輯，編輯後重建消耗單；同一盤有晚於其退回單（含該退回單衍生的消耗單除外）的其他已送出單據時，不可編輯。
 - 其他帶盤的單據：同一盤有 `submitted_at` 更晚的已送出單據時，不可編輯。
 - 消耗單：不可直接編輯。
 - 不帶盤的單據（入庫、換貨、散貨期初）：一律可編輯。造成的負數庫存，由庫存查詢的負數標示揭露。
 
 ### D6. 消耗單由退回單衍生，在同一個 transaction 內產生或重建
 
-退回單送出或編輯時：先鎖盤，算出該盤在醫院倉的剩餘量，再刪除舊消耗單的明細並重寫。消耗單的編號與 `replenish_ordered_*` 保留不變，若數量有變動，回傳「與已下單數量不同」的差異。消耗單不寫修訂紀錄，它的歷史可以由退回單的修訂紀錄推得。
+退回單（來源為借出單或醫院倉的期初單）送出或編輯時，或其來源單被編輯時：先鎖盤，算出該盤在醫院倉的剩餘量，只取大於零的批號，再刪除舊消耗單的明細並重寫。退回批號與借出不同時不阻擋，負數的批號由庫存查詢的負數標示揭露。消耗單的編號與 `replenish_ordered_*` 保留不變，若數量有變動，回傳「與已下單數量不同」的差異。消耗單不寫修訂紀錄，它的歷史可以由退回單的修訂紀錄推得。
 
 ### D7. 補貨清單不建表
 
